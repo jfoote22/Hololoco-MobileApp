@@ -2,6 +2,10 @@
 // a ring in its rarity colour. It is placed once, in world space, and never moved after
 // that: AR tracking moves the camera as the player walks, and the item stays put.
 //
+// This file decides where it goes. What it looks like (the ring, the beam, sparkles, and
+// how it appears, gets taken and goes) is a pickup prefab per kind and rarity, chosen by
+// the Pickup Catalog: see Pickup.cs, PickupCatalog.cs and Assets/Hololoco/Pickups.
+//
 //   A first find   (Open in AR on the map) goes where it is on the map. Its direction and
 //                  distance come from GPS, turned into the AR world with the compass, and
 //                  a beam of light rises from it so it can be spotted from afar. When it's
@@ -29,6 +33,8 @@ namespace Hololoco
         public ARSession Session;
         public ARPlaneManager Planes;
         public Location Location;
+        [Tooltip("Which pickup prefab each drop gets. Empty: loaded from Resources.")]
+        public PickupCatalog Catalog;
 
         /// <summary>How far ahead an item goes when it's placed in front of the player.</summary>
         const float FrontDistance = 1.6f;
@@ -37,26 +43,21 @@ namespace Hololoco
         /// <summary>Farther than this, it's brought in to this distance (same direction) so it can be seen.</summary>
         const float Farthest = 30f;
 
-        Transform root;
-        Transform item;
-        Transform ring;
-        Material ringMaterial;
-        Transform beam;
-        Material beamMaterial;
+        Pickup pickup;
         DropInfo drop;
         int run;
         Vector3 lastLogged;
 
-        public bool Showing => root != null || Finding;
+        public bool Showing => pickup != null || Finding;
         /// <summary>Getting ready: waiting for AR tracking, the floor and (from the map) the compass.</summary>
         public bool Finding { get; private set; }
         /// <summary>What to tell the player while finding.</summary>
         public string FindingWords { get; private set; } = "Starting the camera…";
         /// <summary>Where the item stands in the world, once it's placed.</summary>
-        public Vector3? Position => root != null ? root.position : null;
+        public Vector3? Position => pickup != null ? pickup.transform.position : null;
 
         /// <summary>Whether a collider belongs to the drop on show (for tap to capture).</summary>
-        public bool IsPart(Collider c) => root != null && c != null && c.transform.IsChildOf(root);
+        public bool IsPart(Collider c) => pickup != null && c != null && c.transform.IsChildOf(pickup.transform);
 
         /// <summary>Shows a drop: at its place on the map (atItsSpot), or right in front of the player.</summary>
         public IEnumerator Show(DropInfo shown, bool atItsSpot)
@@ -121,21 +122,32 @@ namespace Hololoco
             }
             spot.y = floor ?? cam.position.y - EyeToFloor;
 
-            root = new GameObject("encounter").transform;
-            root.SetPositionAndRotation(spot, Facing(spot));
-            ring = Ring(root, Gem.ColourFor(drop), out ringMaterial, 0.45f);
-            beam = Beam(root, Gem.ColourFor(drop), out beamMaterial);
+            if (Catalog == null) Catalog = PickupCatalog.Load();
+            var prefab = Catalog != null ? Catalog.PrefabFor(drop) : null;
+            if (prefab == null)
+            {
+                Debug.LogError("HOLOLOCO no pickup prefab: run Hololoco > Make Pickup Prefabs");
+                Finding = false;
+                yield break;
+            }
+            pickup = Instantiate(prefab, spot, Facing(spot));
+            pickup.name = $"encounter ({prefab.name})";
+            pickup.Setup(drop, Camera);
             Finding = false;
             lastLogged = cam.position;
             Debug.Log($"HOLOLOCO AR placed {how}, {Vector3.Distance(spot, cam.position):0.0} m from the camera, " +
-                      $"{(floor != null ? "on the floor" : "floor not found")}; camera at {cam.position:F2}, tracking {ARSession.state}");
-            yield return Reveal(drop.Json, SizeFor(drop), true);
+                      $"{(floor != null ? "on the floor" : "floor not found")}; camera at {cam.position:F2}, tracking {ARSession.state}; looks like {prefab.name}");
+            yield return pickup.Reveal(drop);
         }
 
         /// <summary>For the bag's "View in AR": the item itself, right in front of the player.</summary>
         public IEnumerator ShowItem(JToken shown)
         {
-            yield return Show(new DropInfo { Id = "item", Type = (string)shown.At("type") ?? "object", Rarity = (string)shown.At("offer").At("rarity"), Size = 1.2f, Json = shown }, false);
+            yield return Show(new DropInfo
+            {
+                Id = "item", Type = (string)shown.At("type") ?? "object", Rarity = (string)shown.At("offer").At("rarity"),
+                Found = FoundInfo.From(shown.At("found")), Size = 1.2f, Json = shown,
+            }, false);
         }
 
         /// <summary>AR is tracking and has moved the camera (it starts exactly at the origin).</summary>
@@ -202,187 +214,36 @@ namespace Hololoco
             return toPlayer.sqrMagnitude > 0.01f ? Quaternion.LookRotation(toPlayer.normalized, Vector3.up) : Quaternion.identity;
         }
 
-        /// <summary>A model's size in AR, in metres: offers and messages hand-sized, objects as placed but kept walkable.</summary>
-        static float SizeFor(DropInfo d) => d.Type switch
-        {
-            "object" => Mathf.Clamp(d.Size * 0.5f, 0.5f, 1.4f),
-            "message" => 0.45f,
-            _ => 0.55f,
-        };
-
         /// <summary>The capture: the item shrinks toward the camera, into the bag, and the ring fades.</summary>
         public IEnumerator Captured(JToken captured)
         {
-            if (root == null) yield break;
-            if (item != null)
-            {
-                var start = item.position;
-                var startScale = item.localScale;
-                for (var t = 0f; t < 0.6f && item != null; t += Time.deltaTime)
-                {
-                    var k = t / 0.6f;
-                    item.position = Vector3.Lerp(start, Camera.transform.position + Vector3.down * 0.3f, k * k);
-                    item.localScale = startScale * (1 - k);
-                    FadeRing(1 - k);
-                    yield return null;
-                }
-                if (item != null) Destroy(item.gameObject);
-                item = null;
-            }
-            FadeRing(0);
+            if (pickup != null) yield return pickup.Take();
         }
 
         /// <summary>Leaving it: the item sinks into its ring and fades away.</summary>
         public IEnumerator Left()
         {
-            if (item != null)
-            {
-                var startScale = item.localScale;
-                for (var t = 0f; t < 0.45f && item != null; t += Time.deltaTime)
-                {
-                    var k = t / 0.45f;
-                    item.localScale = startScale * (1 - k);
-                    FadeRing(1 - k);
-                    yield return null;
-                }
-            }
+            if (pickup != null) yield return pickup.Leave();
             Clear();
-        }
-
-        IEnumerator Reveal(JToken json, float size, bool pop)
-        {
-            var holder = new GameObject("item").transform;
-            holder.SetParent(root, false);
-            item = holder;
-            var task = Models.LoadInto(Models.UrlFor(json), holder, size, 0);
-            while (!task.IsCompleted) yield return null;
-            if (holder == null) yield break;
-            Debug.Log($"HOLOLOCO AR model {(task.Result > 0 ? $"loaded, {task.Result:0.00} m tall" : "failed")}");
-
-            // Something to tap: a box around the model.
-            var height = Mathf.Max(task.Result, 0.2f);
-            var box = holder.gameObject.AddComponent<BoxCollider>();
-            box.center = new Vector3(0, height / 2f, 0);
-            box.size = new Vector3(size, height, size);
-
-            if (pop)
-            {
-                for (var t = 0f; t < 0.35f && holder != null; t += Time.deltaTime)
-                {
-                    var k = t / 0.35f;
-                    holder.localScale = Vector3.one * (1f + Mathf.Sin(k * Mathf.PI) * 0.2f) * k;
-                    yield return null;
-                }
-                if (holder != null) holder.localScale = Vector3.one;
-            }
-        }
-
-        /// <summary>A flat ring on the ground under the drop, in its rarity colour.</summary>
-        Transform Ring(Transform parent, Color colour, out Material material, float halfSize)
-        {
-            var go = new GameObject("ring");
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = new Vector3(0, 0.005f, 0);
-            var mesh = new Mesh();
-            var h = halfSize;
-            mesh.SetVertices(new[] { new Vector3(-h, 0, -h), new Vector3(-h, 0, h), new Vector3(h, 0, h), new Vector3(h, 0, -h) });
-            mesh.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) });
-            mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
-            mesh.RecalculateBounds();
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            material = new Material(Resources.Load<Material>("Materials/Glow")) { mainTexture = MapView.RingTexture() };
-            material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            material.SetColor("_Color", colour);
-            go.AddComponent<MeshRenderer>().sharedMaterial = material;
-            return go.transform;
-        }
-
-        /// <summary>
-        /// A tall column of light rising from the item, in its rarity colour, so it can be
-        /// spotted from across a room or a street. It fades away as the player gets close.
-        /// </summary>
-        Transform Beam(Transform parent, Color colour, out Material material)
-        {
-            var go = new GameObject("beam");
-            go.transform.SetParent(parent, false);
-            const float w = 0.14f, h = 4f;
-            var mesh = new Mesh();
-            mesh.SetVertices(new[] { new Vector3(-w, 0, 0), new Vector3(-w, h, 0), new Vector3(w, h, 0), new Vector3(w, 0, 0) });
-            mesh.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) });
-            mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
-            mesh.RecalculateBounds();
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            material = new Material(Resources.Load<Material>("Materials/Glow")) { mainTexture = BeamTexture() };
-            colour.a = 0f;
-            material.SetColor("_Color", colour);
-            go.AddComponent<MeshRenderer>().sharedMaterial = material;
-            return go.transform;
-        }
-
-        static Texture2D beamTexture;
-
-        /// <summary>White, bright at the bottom and the middle, fading to nothing at the top and sides.</summary>
-        static Texture2D BeamTexture()
-        {
-            if (beamTexture != null) return beamTexture;
-            const int width = 16, height = 64;
-            beamTexture = new Texture2D(width, height, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-            for (var y = 0; y < height; y++)
-            for (var x = 0; x < width; x++)
-            {
-                var across = 1f - Mathf.Pow(Mathf.Abs((x + 0.5f) / width * 2f - 1f), 2f);
-                var up = Mathf.Pow(1f - y / (height - 1f), 1.6f);
-                beamTexture.SetPixel(x, y, new Color(1, 1, 1, across * up));
-            }
-            beamTexture.Apply();
-            return beamTexture;
-        }
-
-        void FadeRing(float alpha)
-        {
-            if (ringMaterial == null) return;
-            var c = ringMaterial.GetColor("_Color");
-            c.a = alpha;
-            ringMaterial.SetColor("_Color", c);
-            if (alpha < 1f && beam != null) beam.gameObject.SetActive(false);
         }
 
         void Update()
         {
-            if (item != null) item.Rotate(Vector3.up, 20f * Time.deltaTime, Space.Self);
-            // A slow breath on the ring so it reads as a marker, not a sticker.
-            if (ring != null) ring.localScale = Vector3.one * (1f + Mathf.Sin(Time.time * 2f) * 0.04f);
-            // The beam turns to face the camera, and shows only from a few metres away.
-            if (beam != null && beamMaterial != null)
-            {
-                var toCamera = Vector3.ProjectOnPlane(beam.position - Camera.transform.position, Vector3.up);
-                if (toCamera.sqrMagnitude > 0.01f) beam.rotation = Quaternion.LookRotation(toCamera.normalized, Vector3.up);
-                var c = beamMaterial.GetColor("_Color");
-                c.a = Mathf.Clamp01((toCamera.magnitude - 3f) / 3f) * 0.8f;
-                beamMaterial.SetColor("_Color", c);
-            }
-
             // For testing on the phone: the camera should move as the player walks while the
             // item's position stays the same.
-            if (root != null && Vector3.Distance(Camera.transform.position, lastLogged) > 0.75f)
+            if (pickup != null && Vector3.Distance(Camera.transform.position, lastLogged) > 0.75f)
             {
                 lastLogged = Camera.transform.position;
-                Debug.Log($"HOLOLOCO AR camera {lastLogged:F2}, item {root.position:F2}, {Vector3.Distance(lastLogged, root.position):0.0} m apart");
+                var at = pickup.transform.position;
+                Debug.Log($"HOLOLOCO AR camera {lastLogged:F2}, item {at:F2}, {Vector3.Distance(lastLogged, at):0.0} m apart");
             }
         }
 
         public void Clear()
         {
             run++;
-            if (root != null) Destroy(root.gameObject);
-            if (ringMaterial != null) Destroy(ringMaterial);
-            if (beamMaterial != null) Destroy(beamMaterial);
-            root = null;
-            item = null;
-            ring = null;
-            ringMaterial = null;
-            beam = null;
-            beamMaterial = null;
+            if (pickup != null) Destroy(pickup.gameObject);
+            pickup = null;
             Finding = false;
         }
     }

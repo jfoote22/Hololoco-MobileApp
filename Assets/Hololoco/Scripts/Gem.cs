@@ -10,9 +10,10 @@ namespace Hololoco
     {
         public float Spin = 45f;
         public float Bob = 0.06f;
+        [Tooltip("The crystal itself, which turns and bobs. Its renderer's material is tinted per drop.")]
+        public Transform Body;
 
         Material material;
-        Transform body;
         float phase;
 
         static Mesh mesh;
@@ -46,37 +47,53 @@ namespace Hololoco
             var bodyObject = new GameObject("body") { layer = layer };
             bodyObject.transform.SetParent(go.transform, false);
             bodyObject.transform.localScale = Vector3.one * height;
-            bodyObject.AddComponent<MeshFilter>().sharedMesh = Mesh();
+            bodyObject.AddComponent<MeshFilter>().sharedMesh = CrystalMesh();
             var renderer = bodyObject.AddComponent<MeshRenderer>();
             gem.material = new Material(Resources.Load<Material>("Materials/Gem"));
-            gem.material.SetColor("_Color", ColourFor(drop));
-            gem.material.SetTexture("_DissolveTex", Resources.Load<Texture2D>(PatternFor(drop)));
-            gem.material.SetFloat("_Dissolve", 0);
             renderer.sharedMaterial = gem.material;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var collider = go.AddComponent<SphereCollider>();
             collider.radius = height * 0.6f;
             collider.center = new Vector3(0, height * 0.5f, 0);
-            gem.body = bodyObject.transform;
-            gem.phase = Random.value * 10f;
+            gem.Body = bodyObject.transform;
+            gem.Setup(drop);
             return gem;
         }
 
+        /// <summary>Tints the gem for a drop and gives it that rarity's break pattern. Works on a Gem.prefab copy too.</summary>
+        public void Setup(DropInfo drop)
+        {
+            if (material == null && Body != null && Body.TryGetComponent<Renderer>(out var renderer)) material = renderer.material;
+            if (material == null) return;
+            material.SetColor("_Color", ColourFor(drop));
+            material.SetTexture("_DissolveTex", Resources.Load<Texture2D>(PatternFor(drop)));
+            material.SetFloat("_Dissolve", 0);
+        }
+
+        void Awake() => phase = Random.value * 10f;
+
         void Update()
         {
-            if (body == null) return;
-            body.Rotate(Vector3.up, Spin * Time.deltaTime, Space.Self);
-            body.localPosition = new Vector3(0, Mathf.Sin(Time.time * 2f + phase) * Bob * body.localScale.y, 0);
+            if (Body == null) return;
+            Body.Rotate(Vector3.up, Spin * Time.deltaTime, Space.Self);
+            Body.localPosition = new Vector3(0, Mathf.Sin(Time.time * 2f + phase) * Bob * Body.localScale.y, 0);
         }
 
         /// <summary>Breaks the gem apart over `seconds`, then (if asked) removes it.</summary>
         public IEnumerator Dissolve(float seconds, bool destroy)
         {
+            if (material == null)
+            {
+                if (destroy) Destroy(gameObject);
+                yield break;
+            }
             for (var t = 0f; t < seconds; t += Time.deltaTime)
             {
                 material.SetFloat("_Dissolve", t / seconds);
                 Spin = 45f + 400f * (t / seconds);
                 yield return null;
+                // Removed part-way (the encounter was closed): stop quietly.
+                if (this == null || material == null) yield break;
             }
             material.SetFloat("_Dissolve", 1f);
             if (destroy) Destroy(gameObject);
@@ -88,7 +105,7 @@ namespace Hololoco
         }
 
         /// <summary>A hexagonal bipyramid, 1 unit tall, standing on its point, with UVs that wrap around it.</summary>
-        static Mesh Mesh()
+        public static Mesh CrystalMesh()
         {
             if (mesh != null) return mesh;
             const int sides = 6;

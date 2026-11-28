@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cad97ba305d99fb4cb9bfcbd6d2c8c70, type: 3}
+  m_Name: Pickup Catalog
+  m_EditorClassIdentifier: Assembly-CSharp::Hololoco.PickupCatalog
+  Rules:
+  - Name: Event
+    Kind: 0
+    Rarity: 0
+    Source: 2
+    Prefab: {fileID: 6915411566729469245, guid: 91c63ae64c7f1f445a82f2ead3334ad8, type: 3}
+  - Name: Offer Rare
+    Kind: 1
+    Rarity: 3
+    Source: 0
+    Prefab: {fileID: 89652839935635685, guid: 9096a88aab6579d4ca72d6db3152184e, type: 3}
+  - Name: Offer Uncommon
+    Kind: 1
+    Rarity: 2
+    Source: 0
+    Prefab: {fileID: 1927135697080105449, guid: 9105b69fb9278e84abfc91c45c98909a, type: 3}
+  - Name: Offer Common
+    Kind: 1
+    Rarity: 1
+    Source: 0
+    Prefab: {fileID: 6070584562958120165, guid: c261eebb3c82e4b4b821d6ea42e3883f, type: 3}
+  - Name: Message
+    Kind: 2
+    Rarity: 0
+    Source: 0
+    Prefab: {fileID: 2828664287324901944, guid: ecf3ee60d0a09fb47825a037d36253b7, type: 3}
+  - Name: Object
+    Kind: 3
+    Rarity: 0
+    Source: 0
+    Prefab: {fileID: 2512805830232890984, guid: aa56e69e4ed323b4b81c3a60b2736209, type: 3}
+  Fallback: {fileID: 6252333709484207935, guid: 22abe10b34c75f747b7504c5e0958328, type: 3}
