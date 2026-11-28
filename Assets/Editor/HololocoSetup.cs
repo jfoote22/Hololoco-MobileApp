@@ -2,7 +2,8 @@
 //   Unity -batchmode -projectPath F:\Hololoco\HololocoApp -executeMethod HololocoSetup.<Method>
 //
 //   AddPackages      adds the packages the app needs, at the versions this editor recommends
-//   Configure        Android settings, ARCore on, Geospatial, UI theme, glTF shaders, the scene
+//   Configure        Android settings, ARCore on, Geospatial, UI theme, glTF shaders,
+//                    missing pickup prefabs (PickupPrefabs.cs), the scene
 //   BuildAndroid     Configure, then builds F:\Hololoco\Builds\Hololoco.apk
 //
 // The ARCore API key is read from F:\Hololoco\secrets\arcore-api-key.txt at build time,
@@ -34,6 +35,7 @@ public static class HololocoSetup
     const string UiFolder = "Assets/Hololoco/UI";
     const string KeyFile = @"F:\Hololoco\secrets\arcore-api-key.txt";
     const string ApkPath = @"F:\Hololoco\Builds\Hololoco.apk";
+    const string CompanionPath = "Assets/Hololoco/Companion/Monkey.prefab";
 
     static bool HasKey => File.Exists(KeyFile) && File.ReadAllText(KeyFile).Trim().Length > 0;
 
@@ -100,6 +102,7 @@ public static class HololocoSetup
         ConfigureArCoreExtensions();
         IncludeGltfShaders();
         CreateMaterials();
+        PickupPrefabs.Make();
         var panel = CreateUiAssets();
         var (config, filter) = CreateArCoreAssets();
         BuildScene(panel, config, filter);
@@ -241,7 +244,8 @@ public static class HololocoSetup
 
     /// <summary>
     /// The one scene. The map (home) and the AR encounter share it: the map lives on
-    /// layer 8 and is seen only by the map camera; the bag's preview is on layer 9.
+    /// layer 8 and is seen only by the map camera; the bag's preview is on layer 9; the
+    /// companion is on layer 10 and draws itself over the AR view with its own camera.
     /// The app switches between the map camera and the AR camera and session.
     /// </summary>
     static void BuildScene(PanelSettings panel, ARCoreExtensionsConfig config, ARCoreExtensionsCameraConfigFilter filter)
@@ -255,6 +259,10 @@ public static class HololocoSetup
         light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
         RenderSettings.ambientMode = AmbientMode.Flat;
         RenderSettings.ambientLight = new Color(0.55f, 0.55f, 0.55f);
+        // The map turns linear fog on as it runs. The build leaves out the shaders' fog versions
+        // that no scene uses, so the scene has to use it too.
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Linear;
 
         // AR: the session (off until a drop is opened) and the camera rig.
         var session = new GameObject("AR Session").AddComponent<ARSession>();
@@ -276,7 +284,7 @@ public static class HololocoSetup
         arCamera.backgroundColor = Color.black;
         arCamera.nearClipPlane = 0.05f;
         arCamera.farClipPlane = 500f;
-        arCamera.cullingMask = ~((1 << mapLayer) | (1 << previewLayer));
+        arCamera.cullingMask = ~((1 << mapLayer) | (1 << previewLayer) | (1 << Companion.Layer));
         arCamera.enabled = false;
         var cameraManager = cameraObject.AddComponent<ARCameraManager>();
         cameraObject.AddComponent<ARCameraBackground>();
@@ -314,8 +322,20 @@ public static class HololocoSetup
         encounter.Camera = arCamera;
         encounter.Session = session;
         encounter.Planes = planes;
+        encounter.Catalog = AssetDatabase.LoadAssetAtPath<PickupCatalog>(PickupPrefabs.CatalogPath);
 
         var preview = new GameObject("Preview").AddComponent<Preview>();
+
+        // The companion (the monkey) by the screen's side in AR, with its own camera.
+        Companion companion = null;
+        var companionPrefab = AssetDatabase.LoadAssetAtPath<Companion>(CompanionPath);
+        if (companionPrefab != null)
+        {
+            var placed = (GameObject)PrefabUtility.InstantiatePrefab(companionPrefab.gameObject);
+            placed.transform.position = new Vector3(0f, -4000f, 0f);
+            companion = placed.GetComponent<Companion>();
+        }
+        else Debug.LogWarning($"HOLOLOCO no companion: {CompanionPath} is missing");
 
         var appObject = new GameObject("Hololoco");
         var document = appObject.AddComponent<UIDocument>();
@@ -331,6 +351,7 @@ public static class HololocoSetup
         app.Session = session;
         app.Encounter = encounter;
         app.Preview = preview;
+        app.Companion = companion;
 
         Directory.CreateDirectory("Assets/Scenes");
         EditorSceneManager.SaveScene(scene, ScenePath);

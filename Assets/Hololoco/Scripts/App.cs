@@ -42,6 +42,8 @@ namespace Hololoco
         public ARSession Session;
         public Encounter Encounter;
         public Preview Preview;
+        [Tooltip("The monkey by the side of the screen. It's there only in AR.")]
+        public Companion Companion;
 
         enum Mode { Map, Encounter, ViewItem }
         Mode mode = Mode.Map;
@@ -295,6 +297,7 @@ namespace Hololoco
             Session.enabled = ar;
             ArCamera.enabled = ar;
             MapCamera.enabled = !ar;
+            if (Companion != null) Companion.Show(ar);
             if (ar) RenderSettings.fog = false;
             if (ar)
             {
