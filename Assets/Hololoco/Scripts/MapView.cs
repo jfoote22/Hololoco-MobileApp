@@ -53,6 +53,16 @@ namespace Hololoco
         readonly List<Transform> rings = new();
         readonly Dictionary<(int, int), GameObject> ground = new();
         readonly Dictionary<(int, int), GameObject> buildings = new();
+        /// <summary>Whether each ground tile is (or is being fetched) at full resolution.</summary>
+        readonly Dictionary<(int, int), bool> groundSharp = new();
+        /// <summary>
+        /// Rings of tiles around the one the camera looks at. Ground: 9 x 9 tiles (about 4.8 km
+        /// across in Austin), sharp in the middle 5 x 5. Buildings: the middle 5 x 5.
+        /// </summary>
+        const int GroundRings = 4, SharpRings = 2, BuildingRings = 2;
+        /// <summary>Goes up when the origin or the look changes, so older downloads are thrown away.</summary>
+        int generation;
+        float retryAt = float.MaxValue, retryDelay = 8f;
         readonly Dictionary<string, DropInfo> drops = new();
         LineRenderer route;
         (int, int) centreTile = (-1, -1);
@@ -130,9 +140,11 @@ namespace Hololoco
         void Reorigin(double lat, double lng)
         {
             hasOrigin = false;
-            foreach (var g in ground.Values) Destroy(g);
-            foreach (var b in buildings.Values) Destroy(b);
+            generation++;
+            foreach (var g in ground.Values) if (g != null) Destroy(g);
+            foreach (var b in buildings.Values) if (b != null) Destroy(b);
             ground.Clear();
+            groundSharp.Clear();
             buildings.Clear();
             centreTile = (-1, -1);
             hasPlayer = false;
@@ -208,8 +220,25 @@ namespace Hololoco
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = Camera.backgroundColor;
-            RenderSettings.fogStartDistance = Distance * 1.3f;
-            RenderSettings.fogEndDistance = Distance * 3.6f;
+            // The fog ends before the edge of the loaded tiles, so the map never stops in the open.
+            // The loaded ground reaches at least GroundRings tiles from the focus in every
+            // direction, so the fog has to be complete before any ground in view is farther from
+            // the focus than that. Fog goes by depth from the camera. The ground at a depth that
+            // is farthest from the focus is at the sides of the screen: ahead of the focus by
+            // (depth - Distance) / cos(pitch), and to the side by depth * tan(half the view's
+            // width). Turning the map can line that corner up with a tile edge, so the two are
+            // taken together, as a distance. Solved for depth, it's a quadratic.
+            var tileMetres = (float)(2 * Math.PI * EarthRadius / (1 << Zoom) * scale);
+            var reach = GroundRings * tileMetres;
+            var cos = Mathf.Cos(Pitch * Mathf.Deg2Rad);
+            var side = Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * Camera.aspect;
+            var qa = 1f / (cos * cos) + side * side;
+            var qb = -2f * Distance / (cos * cos);
+            var qc = Distance * Distance / (cos * cos) - reach * reach;
+            var edgeDepth = (-qb + Mathf.Sqrt(Mathf.Max(0f, qb * qb - 4f * qa * qc))) / (2f * qa);
+            var fogEnd = Mathf.Min(Distance * 3.6f, edgeDepth * 0.97f);
+            RenderSettings.fogEndDistance = fogEnd;
+            RenderSettings.fogStartDistance = Mathf.Min(Distance * 1.3f, fogEnd * 0.55f);
 
             // Things on the map keep a readable size at any zoom.
             var unit = Mathf.Clamp(Distance * 0.045f, 4f, 45f);
@@ -230,10 +259,11 @@ namespace Hololoco
 
             var (mx, my) = MercatorOf(focus);
             var tile = TileOf(mx, my);
-            if (tile != centreTile)
+            if (tile != centreTile || Time.time >= retryAt)
             {
                 centreTile = tile;
-                StartCoroutine(LoadAround(tile));
+                retryAt = float.MaxValue;
+                LoadAround(tile);
             }
         }
 
@@ -285,44 +315,75 @@ namespace Hololoco
 
         // ------------------------------------------------------------------ tiles
 
-        IEnumerator LoadAround((int x, int y) centre)
+        static int Ring((int x, int y) key, (int x, int y) centre) =>
+            Math.Max(Math.Abs(key.x - centre.x), Math.Abs(key.y - centre.y));
+
+        /// <summary>
+        /// Loads the ground and buildings around a tile and forgets what's beyond them. It runs
+        /// all at once, so nothing from an older centre (or an older origin) can clear new tiles.
+        /// </summary>
+        void LoadAround((int x, int y) centre)
         {
-            for (var radius = 0; radius <= 2; radius++)
-                for (var dx = -radius; dx <= radius; dx++)
-                    for (var dy = -radius; dy <= radius; dy++)
-                    {
-                        if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) != radius) continue;
-                        var key = (centre.x + dx, centre.y + dy);
-                        if (!ground.ContainsKey(key)) StartCoroutine(LoadGround(key));
-                        if (ShowBuildings && radius <= 1 && !buildings.ContainsKey(key)) StartCoroutine(LoadBuildings(key));
-                    }
-            yield return null;
-            // Forget tiles well out of view.
+            // Forget first: tiles beyond the rings are out of sight (the fog ends before them).
             foreach (var key in new List<(int, int)>(ground.Keys))
-                if (Mathf.Max(Mathf.Abs(key.Item1 - centre.x), Mathf.Abs(key.Item2 - centre.y)) > 3)
+                if (Ring(key, centre) > GroundRings)
                 {
                     if (ground[key] != null) Destroy(ground[key]);
                     ground.Remove(key);
+                    groundSharp.Remove(key);
                 }
             foreach (var key in new List<(int, int)>(buildings.Keys))
-                if (Mathf.Max(Mathf.Abs(key.Item1 - centre.x), Mathf.Abs(key.Item2 - centre.y)) > 2)
+                if (Ring(key, centre) > BuildingRings)
                 {
                     if (buildings[key] != null) Destroy(buildings[key]);
                     buildings.Remove(key);
                 }
+            // Then load from the middle out, so the tiles nearest the player arrive first.
+            for (var radius = 0; radius <= GroundRings; radius++)
+                for (var dx = -radius; dx <= radius; dx++)
+                    for (var dy = -radius; dy <= radius; dy++)
+                    {
+                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != radius) continue;
+                        var key = (centre.x + dx, centre.y + dy);
+                        // The outer rings are only seen far off and in fog, so they're a quarter of the pixels.
+                        var sharp = radius <= SharpRings;
+                        if (!ground.ContainsKey(key) || (sharp && !groundSharp[key])) StartCoroutine(LoadGround(key, sharp));
+                        if (ShowBuildings && radius <= BuildingRings && !buildings.ContainsKey(key)) StartCoroutine(LoadBuildings(key));
+                    }
         }
 
-        IEnumerator LoadGround((int x, int y) key)
+        /// <summary>
+        /// A tile failed to download: look again in a few seconds, waiting twice as long after
+        /// each failed look (up to two minutes), so no signal or a bad token doesn't hammer Mapbox.
+        /// </summary>
+        void TryAgainSoon()
         {
-            ground[key] = null;
-            var url = $"https://api.mapbox.com/styles/v1/{Style}/tiles/512/{Zoom}/{key.x}/{key.y}@2x?access_token={token}";
+            if (retryAt < float.MaxValue) return; // one look is already due for this batch
+            retryAt = Time.time + retryDelay;
+            retryDelay = Mathf.Min(retryDelay * 2f, 120f);
+        }
+
+        IEnumerator LoadGround((int x, int y) key, bool sharp)
+        {
+            var generation = this.generation;
+            if (!ground.ContainsKey(key)) ground[key] = null; // a sharper copy keeps the blurry one until it arrives
+            groundSharp[key] = sharp;
+            var size2x = sharp ? "@2x" : "";
+            var url = $"https://api.mapbox.com/styles/v1/{Style}/tiles/512/{Zoom}/{key.x}/{key.y}{size2x}?access_token={token}";
             var bytes = default(byte[]);
             var style = Style;
-            yield return Fetch(url, $"ground/{style.Replace('/', '_')}/{Zoom}_{key.x}_{key.y}.png", b => bytes = b);
-            if (style != Style) yield break; // the look changed while it downloaded
-            if (bytes == null || !ground.ContainsKey(key)) yield break;
+            yield return Fetch(url, $"ground/{style.Replace('/', '_')}/{Zoom}_{key.x}_{key.y}{size2x}.png", b => bytes = b);
+            // The look changed, the map moved its origin, or the tile was forgotten while it downloaded.
+            if (generation != this.generation || !ground.ContainsKey(key) || groundSharp[key] != sharp) yield break;
+            if (bytes == null)
+            {
+                if (ground[key] == null) { ground.Remove(key); groundSharp.Remove(key); }
+                else groundSharp[key] = !sharp; // keep the copy it has
+                TryAgainSoon();
+                yield break;
+            }
             var texture = new Texture2D(2, 2, TextureFormat.RGB24, true);
-            texture.LoadImage(bytes);
+            texture.LoadImage(bytes, true); // no copy kept in memory: nothing reads its pixels
             texture.wrapMode = TextureWrapMode.Clamp;
             texture.anisoLevel = 4;
 
@@ -340,16 +401,25 @@ namespace Hololoco
             var material = new Material(groundMaterial) { mainTexture = texture };
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
             go.AddComponent<Cleanup>().Owned = new UnityEngine.Object[] { mesh, material, texture };
+            if (ground[key] != null) Destroy(ground[key]); // the blurry copy this one replaces
             ground[key] = go;
+            retryDelay = 8f;
         }
 
         IEnumerator LoadBuildings((int x, int y) key)
         {
+            var generation = this.generation;
             buildings[key] = null;
             var url = $"https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{Zoom}/{key.x}/{key.y}.mvt?access_token={token}";
             var bytes = default(byte[]);
             yield return Fetch(url, $"buildings/{Zoom}_{key.x}_{key.y}.mvt", b => bytes = b);
-            if (bytes == null || !buildings.ContainsKey(key)) yield break;
+            if (generation != this.generation || !buildings.TryGetValue(key, out var existing) || existing != null) yield break;
+            if (bytes == null)
+            {
+                buildings.Remove(key);
+                TryAgainSoon();
+                yield break;
+            }
             List<Mvt.Building> found;
             int extent;
             try { (found, extent) = Mvt.Buildings(bytes); }
@@ -368,6 +438,7 @@ namespace Hololoco
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = buildingMaterial;
             go.AddComponent<Cleanup>().Owned = new UnityEngine.Object[] { mesh };
+            go.SetActive(ShowBuildings); // turned off while it downloaded
             buildings[key] = go;
         }
 
@@ -421,8 +492,14 @@ namespace Hololoco
                     r.sharedMaterial.SetColor("_Color", glowMaterial.GetColor("_Color")); // rings re-colour themselves each frame
                 }
             if (!changed) return;
+            generation++;
             foreach (var g in ground.Values) if (g != null) Destroy(g);
             ground.Clear();
+            groundSharp.Clear();
+            // Buildings don't depend on the look, but their downloads in flight were from the
+            // old generation and are now dropped, so let them start again too.
+            foreach (var key in new List<(int, int)>(buildings.Keys))
+                if (buildings[key] == null) buildings.Remove(key);
             centreTile = (-1, -1);
         }
 

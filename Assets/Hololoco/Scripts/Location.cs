@@ -16,7 +16,11 @@ namespace Hololoco
         public float Heading;
         public bool Denied;
 
-        public bool HasFix => Input.location.status == LocationServiceStatus.Running && Input.location.lastData.timestamp > 0;
+        /// <summary>
+        /// True once Lat and Lng hold a real reading. It is set only after they are copied, so a
+        /// script that runs before this one in a frame never reads the 0, 0 they start at.
+        /// </summary>
+        public bool HasFix { get; private set; }
 
         IEnumerator Start()
         {
@@ -44,12 +48,17 @@ namespace Hololoco
 
         void Update()
         {
-            if (!HasFix) return;
+            if (Input.location.status != LocationServiceStatus.Running || Input.location.lastData.timestamp <= 0)
+            {
+                HasFix = false;
+                return;
+            }
             var data = Input.location.lastData;
             Lat = data.latitude;
             Lng = data.longitude;
             Accuracy = data.horizontalAccuracy;
             Heading = Input.compass.trueHeading;
+            HasFix = true;
         }
     }
 
