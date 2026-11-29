@@ -92,6 +92,8 @@ namespace Hololoco
         JArray myQuests = new();
         JArray nearbyQuests = new();
         JObject player;
+        // Only my_player says these (a capture's player doesn't), so they're kept apart.
+        bool tester, testMode;
         DropInfo selectedDrop;
         DropInfo encounterDrop;
         string bagFilter = "all";
@@ -1103,6 +1105,11 @@ namespace Hololoco
         void SetPlayer(JObject p)
         {
             player = p;
+            if (p["tester"] != null)
+            {
+                tester = (bool?)p["tester"] ?? false;
+                testMode = tester && ((bool?)p["testMode"] ?? false);
+            }
             var level = (int?)p["level"] ?? 1;
             levelText.text = $"Level {level}";
             levelFill.style.width = Length.Percent(LevelProgress() * 100f);
@@ -1480,7 +1487,11 @@ namespace Hololoco
             if (capturing || encounterDrop == null) return;
             capturing = true;
             var drop = encounterDrop;
-            var args = new JObject { ["lat"] = Location.Lat, ["lng"] = Location.Lng, ["accuracy_m"] = Mathf.Max(Location.Accuracy, 1f) };
+            var args = new JObject
+            {
+                ["lat"] = Location.Lat, ["lng"] = Location.Lng, ["accuracy_m"] = Mathf.Max(Location.Accuracy, 1f),
+                ["mock"] = Location.Mocked,
+            };
             if (drop.Loose) args["item_id"] = drop.ItemId;
             else args["drop_id"] = drop.Id;
             try
@@ -2014,6 +2025,35 @@ namespace Hololoco
             }, false));
             P(fingers);
 
+            if (Supabase.SignedIn && tester)
+            {
+                // Testers only (an account the database owner marks). Off, the account plays
+                // like everyone; on, the server takes its mock location and its jumps.
+                P(Text("Testing", "strong section-title"));
+                static string TestNote(bool on) => on
+                    ? "On: this account can use a mock location and jump from place to place. Turn it off to play exactly as players do."
+                    : "Off: this account plays like everyone else. A mock location is refused, and captures are speed-checked.";
+                var test = new UnityEngine.UIElements.Toggle("Test mode") { value = testMode };
+                test.AddToClassList("switch");
+                test.RegisterValueChangedCallback(async e =>
+                {
+                    try
+                    {
+                        if (await Supabase.Rpc("set_test_mode", new JObject { ["enabled"] = e.newValue }) is JObject p) SetPlayer(p);
+                        ShowToast(e.newValue ? "Test mode is on." : "Test mode is off. You play like everyone else.");
+                    }
+                    catch (Exception ex)
+                    {
+                        test.SetValueWithoutNotify(!e.newValue);
+                        ShowToast(Words.For(ex));
+                    }
+                });
+                P(test);
+                P(Text(TestNote(testMode), "muted small mt-4"));
+                P(Text(Location.Mocked ? "Your phone is using a mock location right now." : "Your phone's location is real right now.",
+                    "muted small mt-4"));
+            }
+
             if (Supabase.SignedIn && player != null)
             {
                 P(Text("Trading name", "strong section-title"));
@@ -2036,6 +2076,7 @@ namespace Hololoco
                 {
                     Supabase.SignOut();
                     player = null;
+                    tester = testMode = false;
                     bag = new JArray();
                     myQuests = new JArray();
                     levelText.text = "Level 1";
@@ -2081,7 +2122,10 @@ namespace Hololoco
             }
             try
             {
-                await Supabase.Rpc("drop_item", new JObject { ["item_id"] = (string)item["id"], ["lat"] = Location.Lat, ["lng"] = Location.Lng });
+                await Supabase.Rpc("drop_item", new JObject
+                {
+                    ["item_id"] = (string)item["id"], ["lat"] = Location.Lat, ["lng"] = Location.Lng, ["mock"] = Location.Mocked,
+                });
                 ShowToast("Left here for someone else. It comes back to you in 7 days if nobody picks it up.");
                 await RefreshBag();
             }

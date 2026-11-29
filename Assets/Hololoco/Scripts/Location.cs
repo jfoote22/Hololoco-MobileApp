@@ -17,10 +17,19 @@ namespace Hololoco
         public bool Denied;
 
         /// <summary>
+        /// True while the position comes from a mock-location app (Android's developer option).
+        /// The server refuses captures, pickups and drops made with one, except for a tester
+        /// in test mode.
+        /// </summary>
+        public bool Mocked { get; private set; }
+
+        /// <summary>
         /// True once Lat and Lng hold a real reading. It is set only after they are copied, so a
         /// script that runs before this one in a frame never reads the 0, 0 they start at.
         /// </summary>
         public bool HasFix { get; private set; }
+
+        float mockCheckedAt = -999f;
 
         IEnumerator Start()
         {
@@ -59,7 +68,69 @@ namespace Hololoco
             Accuracy = data.horizontalAccuracy;
             Heading = Input.compass.trueHeading;
             HasFix = true;
+            if (Time.unscaledTime - mockCheckedAt > 2f)
+            {
+                mockCheckedAt = Time.unscaledTime;
+                var mocked = ReadMocked();
+                if (mocked != Mocked) Debug.Log($"HOLOLOCO mock location {(mocked ? "on" : "off")}");
+                Mocked = mocked;
+            }
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        AndroidJavaObject locationManager;
+        int sdk;
+
+        /// <summary>
+        /// Whether the newest position Android has from any of its providers came from a mock
+        /// provider. Unity's own reading doesn't say, so this asks the LocationManager.
+        /// </summary>
+        bool ReadMocked()
+        {
+            try
+            {
+                if (locationManager == null)
+                {
+                    using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                    using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                    locationManager = activity.Call<AndroidJavaObject>("getSystemService", "location");
+                    using var version = new AndroidJavaClass("android.os.Build$VERSION");
+                    sdk = version.GetStatic<int>("SDK_INT");
+                }
+                AndroidJavaObject newest = null;
+                long newestAt = long.MinValue;
+                foreach (var provider in new[] { "gps", "fused", "network" })
+                {
+                    AndroidJavaObject fix;
+                    try { fix = locationManager.Call<AndroidJavaObject>("getLastKnownLocation", provider); }
+                    catch (Exception) { continue; } // a provider this phone doesn't have
+                    if (fix == null) continue;
+                    var at = fix.Call<long>("getElapsedRealtimeNanos");
+                    if (at > newestAt)
+                    {
+                        newest?.Dispose();
+                        newest = fix;
+                        newestAt = at;
+                    }
+                    else fix.Dispose();
+                }
+                if (newest == null) return false;
+                var mocked = newest.Call<bool>(sdk >= 31 ? "isMock" : "isFromMockProvider");
+                newest.Dispose();
+                return mocked;
+            }
+            catch (Exception e)
+            {
+                if (!mockCheckFailed) Debug.LogWarning($"HOLOLOCO couldn't check for a mock location: {e.Message}");
+                mockCheckFailed = true;
+                return false;
+            }
+        }
+
+        bool mockCheckFailed;
+#else
+        bool ReadMocked() => false;
+#endif
     }
 
     public static class Geo
