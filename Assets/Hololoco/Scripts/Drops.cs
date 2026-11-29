@@ -20,6 +20,8 @@ namespace Hololoco
         public int DecayPercent, DecayDays;
         public string QuestName;
         public int QuestStage, QuestStages;
+        /// <summary>A stop in an event that's on.</summary>
+        public bool EventStop;
         public JToken Json;
         /// <summary>A real event or giveaway around town that Hololoco found and staff approved. Null for anything else.</summary>
         public FoundInfo Found;
@@ -48,6 +50,7 @@ namespace Hololoco
             d.Mine = (bool?)j["mine"] ?? false;
             d.Captured = false;
             d.QuestName = null;
+            d.EventStop = false;
             return d;
         }
 
@@ -87,6 +90,7 @@ namespace Hololoco
                 QuestName = quest != null && quest.Type == JTokenType.Object ? (string)quest["name"] : null,
                 QuestStage = quest != null && quest.Type == JTokenType.Object ? (int?)quest["position"] ?? 0 : 0,
                 QuestStages = quest != null && quest.Type == JTokenType.Object ? (int?)quest["stageCount"] ?? 0 : 0,
+                EventStop = j["events"] is JArray events && events.Count > 0,
             };
         }
 
@@ -209,6 +213,8 @@ namespace Hololoco
                 "quest_locked" => "Finish the quest's earlier stages first.",
                 "not_available" => "That isn't here right now.",
                 "own_drop" => "That's one of yours.",
+                "own_offer" => "Your offers stay on the map. Pause or change them on hololoco.com.",
+                "drop_in_use" => "It's a stop in a quest or event, so it stays on the map.",
                 "sold_out" => "That offer has run out.",
                 "already_captured" => "You've already captured that one.",
                 "not_tradeable" => "The business doesn't allow trading this one.",

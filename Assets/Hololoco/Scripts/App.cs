@@ -5,13 +5,18 @@
 //               cards for the closest ones, and a drop's card when you tap one:
 //               "Open in AR" when you're close, or "Walk there". Filters along the
 //               top choose the pins: All, Events (games, shows and giveaways around
-//               town that Hololoco found), Businesses, Quests, or Mine.
+//               town that Hololoco found), Businesses, Quests, or Mine. On the top
+//               of a pin's card (its handle, "3 of 12 · swipe for the next" and its
+//               name), swiping sideways goes from pin to pin, nearest first, and the
+//               camera glides to each; dragging up and down opens and closes a
+//               spot's list, and takes one thing from a list back to it.
 //   Quests      the quest you're on, stop by stop, and quests starting nearby.
 //   Scan        opens AR on the closest drop you can reach.
 //   AR          the item's own 3D model, standing on the ground and staying put while
 //               you walk around it: from the map, at its spot on the map (GPS and
 //               compass); from the bag, right in front of you. A chip says which way
-//               it is. Capture it (or pick up an item someone left), leave it, take a photo.
+//               it is. Capture it, or pick it up (an item someone left, or your own
+//               message or object back off the map), leave it, take a photo.
 //   Bag         what you've collected: Redeem (a code for the counter), View in AR,
 //               Leave it here (for someone else), Throw away.
 //   Me          level and XP, the Look (skin), settings, your trading name, sign out.
@@ -117,7 +122,11 @@ namespace Hololoco
             ApplySkin(Skin.Current);
             Skin.Changed += ApplySkin;
             Map.IsOverUi = OverUi;
+            Map.SwipesOverUi = OnCardTop;
+            Map.Swiped = SwipeToPin;
+            Map.SwipedUp = ExpandSpot;
             Map.SetBuildings(PlayerPrefs.GetInt("hl.buildings", 1) == 1);
+            Map.OneFingerPans = PlayerPrefs.GetInt("hl.onefingerpans", 0) == 1;
             SetMode(Mode.Map);
             if (!Supabase.SignedIn) ShowSignIn();
             _ = RefreshPlayer();
@@ -380,6 +389,8 @@ namespace Hololoco
 
         void CloseCard()
         {
+            EndSheet();
+            spotScrolledTo = 0f;
             card.style.display = DisplayStyle.None;
             Map.SetRoute(null);
             MarkSelectedPin(null);
@@ -394,7 +405,7 @@ namespace Hololoco
                 ShowToast("Finding your location…");
                 return;
             }
-            var open = nearby.Where(d => !d.Mine && !(d.Captured && d.QuestName == null)).OrderBy(DistanceTo).ToList();
+            var open = nearby.Where(CanTake).OrderBy(DistanceTo).ToList();
             var reachable = open.FirstOrDefault(CloseEnough);
             if (reachable != null)
             {
@@ -434,6 +445,8 @@ namespace Hololoco
 
             if (mode == Mode.Map && card.style.display == DisplayStyle.Flex && selectedDrop != null) RenderCardDistance();
             if (mode == Mode.Map && panel == null) PlacePins();
+            if (mode == Mode.Map) UpdateSheet();
+            if (mode == Mode.Map) UpdateLookHeight();
             if (mode != Mode.Map) UpdateAr();
             HandleArTap();
         }
@@ -543,15 +556,30 @@ namespace Hololoco
             Icon.Repaint(pinLayer);
         }
 
-        void OpenSpot(string key)
+        void OpenSpot(string key, bool down = false)
         {
             if (!spots.TryGetValue(key, out var here) || here.Count == 0) return;
-            if (here.Count == 1) SelectDrop(here[0]);
-            else ShowSpot(key, here);
+            if (here.Count == 1) SelectDrop(here[0], down);
+            else ShowSpot(key, here, down);
         }
 
-        /// <summary>Everything at one spot, in a list to scroll: events soonest first. A row opens its card.</summary>
-        void ShowSpot(string key, List<DropInfo> here)
+        // A pin's card is a sheet: drag its top down to leave just its first thing showing (more
+        // of the map in view), and back up for all of it. Swiping from pin to pin opens it down.
+        // A spot with several things: down shows the first of its list, up the whole list. A pin
+        // with one thing (sheetIsDrop): down shows its heading, up its whole card.
+        string sheetSpot;
+        bool sheetDown, sheetDragging, sheetIsDrop;
+        float sheetOffset, sheetDownOffset, sheetDragFrom, sheetDragStart, sheetSpeed, sheetMovedAt = -999f;
+        ScrollView sheetList;
+        VisualElement sheetFirstRow;
+        Label sheetChip;
+        int sheetCount;
+
+        /// <summary>
+        /// Everything at one spot, in a list to scroll: events soonest first. A row opens its card.
+        /// Down (swiping from pin to pin), only the first shows until it's dragged or flicked up.
+        /// </summary>
+        void ShowSpot(string key, List<DropInfo> here, bool down = false, bool slideIn = false, float scrolledTo = 0f)
         {
             selectedDrop = null;
             MarkSelectedPin(key);
@@ -562,9 +590,13 @@ namespace Hololoco
             card.style.display = DisplayStyle.Flex;
 
             card.Add(Div("handle"));
+            AddPinCount(key);
             var first = here[0];
             var head = Div("spot-head");
-            head.Add(Text($"{here.Count} here", "chip chip-plain"));
+            cardHead = head;
+            sheetChip = new Tap("", () => { if (sheetDown) SetSheetDown(false); });
+            AddClasses(sheetChip, "chip chip-plain");
+            head.Add(sheetChip);
             head.Add(Text(PlaceName(first) == "Here" ? "Things at this spot" : PlaceName(first), "display"));
             if (first.Found != null && !string.IsNullOrEmpty(first.Found.Address)) head.Add(Text(first.Found.Address, "muted mt-2"));
             card.Add(head);
@@ -579,6 +611,7 @@ namespace Hololoco
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
             };
             list.AddToClassList("spot-list");
+            sheetFirstRow = null;
             foreach (var drop in here.OrderBy(d => d.Found?.Start ?? "").ThenBy(d => d.Title))
             {
                 var row = Div("spot-row");
@@ -590,12 +623,207 @@ namespace Hololoco
                 row.Add(words);
                 row.Add(new Icon("chevron", 18));
                 var chosen = drop;
-                row.AddManipulator(new Clickable(() => SelectDrop(chosen)));
+                row.AddManipulator(new Clickable(() =>
+                {
+                    spotScrolledTo = list.scrollOffset.y; // where to come back to
+                    SelectDrop(chosen);
+                }));
                 list.Add(row);
+                sheetFirstRow ??= row;
             }
             card.Add(list);
+
+            sheetSpot = key;
+            sheetIsDrop = false;
+            sheetList = list;
+            sheetCount = here.Count;
+            sheetDown = down;
+            sheetDragging = false;
+            backTo = null;
+            // Down (or coming back from one of its things), it comes up from below the screen
+            // once its size is known (UpdateSheet).
+            sheetOffset = down || slideIn ? float.NaN : 0f;
+            card.style.translate = down || slideIn ? new Translate(0, Length.Percent(100)) : new Translate(0, 0);
+            if (scrolledTo > 0f)
+            {
+                // The list has to be laid out before it can be scrolled.
+                void Scroll(GeometryChangedEvent e)
+                {
+                    list.UnregisterCallback<GeometryChangedEvent>(Scroll);
+                    list.scrollOffset = new Vector2(0f, scrolledTo);
+                }
+                list.RegisterCallback<GeometryChangedEvent>(Scroll);
+            }
+            sheetChip.text = SheetChipText();
             Icon.Repaint(card);
             UpdateChrome();
+        }
+
+        // One thing from a shared spot: drag its card down to go back to the spot's list,
+        // scrolled to where it was.
+        string backTo;
+        bool backDragging;
+        float backOffset, backDragFrom, backSpeed, spotScrolledTo;
+
+        void BackToSpot()
+        {
+            if (backTo == null || !spots.TryGetValue(backTo, out var here) || here.Count < 2) return;
+            ShowSpot(backTo, here, slideIn: true, scrolledTo: spotScrolledTo);
+        }
+
+        /// <summary>Every frame for one thing from a shared spot: its card follows a finger dragging it down.</summary>
+        void UpdateBackDrag()
+        {
+            var height = card.layout.height;
+            if (!(height > 0)) return;
+            if (Input.touchCount > 0)
+            {
+                var touch = Input.GetTouch(0);
+                if (touch.phase == TouchPhase.Began)
+                {
+                    backDragging = Input.touchCount == 1 && OnCardTop(touch.position);
+                    backDragFrom = touch.position.y;
+                    backSpeed = 0f;
+                }
+                else if (backDragging)
+                {
+                    var down = (backDragFrom - touch.position.y) * root.worldBound.height / Screen.height;
+                    var before = backOffset;
+                    backOffset = Mathf.Clamp(down, 0f, height);
+                    if (Time.deltaTime > 0f) backSpeed = Mathf.Lerp(backSpeed, (backOffset - before) / Time.deltaTime, 0.5f);
+                    if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled || Input.touchCount > 1)
+                    {
+                        backDragging = false;
+                        // Far enough down, or flicked down: back to the list. Otherwise it springs back.
+                        if (backOffset > height * 0.25f || (backSpeed > 500f && backOffset > 10f))
+                        {
+                            BackToSpot();
+                            return;
+                        }
+                    }
+                }
+            }
+            else backDragging = false;
+            if (!backDragging) backOffset = backOffset < 0.5f ? 0f : Mathf.Lerp(backOffset, 0f, 1f - Mathf.Exp(-Time.deltaTime / 0.07f));
+            card.style.translate = new Translate(0, backOffset);
+        }
+
+        string SheetChipText() => sheetDown ? $"{sheetCount} here · pull up for all" : $"{sheetCount} here";
+
+        /// <summary>The card isn't a spot's sheet any more (a drop's card, or closed): back in place.</summary>
+        void EndSheet()
+        {
+            sheetSpot = null;
+            sheetIsDrop = false;
+            sheetDragging = false;
+            backTo = null;
+            backDragging = false;
+            backOffset = 0f;
+            card.style.translate = new Translate(0, 0);
+        }
+
+        void SetSheetDown(bool down)
+        {
+            sheetDown = down;
+            if (sheetIsDrop) return;
+            if (down && sheetList != null) sheetList.scrollOffset = Vector2.zero; // the first thing back at the top
+            if (sheetChip != null) sheetChip.text = SheetChipText();
+        }
+
+        /// <summary>A flick up that started on the top of a pin's card while it's down: up it comes.</summary>
+        bool ExpandSpot(Vector2 from)
+        {
+            if (mode != Mode.Map || panel != null || sheetSpot == null || !sheetDown || card.style.display != DisplayStyle.Flex) return false;
+            if (!OnCardTop(from)) return false;
+            SetSheetDown(false);
+            return true;
+        }
+
+        /// <summary>The card's heading: the top of the card down to here is where swipes and drags work.</summary>
+        VisualElement cardHead;
+
+        /// <summary>
+        /// The top of a pin's card: its handle, "3 of 12 · swipe for the next" and its name, down
+        /// to the bottom of its heading. Swiping sideways here goes to the next pin, and dragging
+        /// up and down moves the card. Not its buttons or close button; below the heading, the
+        /// card only scrolls and taps, and the map itself only moves the map.
+        /// </summary>
+        bool OnCardTop(Vector2 screen)
+        {
+            if (mode != Mode.Map || panel != null || card.style.display != DisplayStyle.Flex || cardHead == null) return false;
+            var inCard = false;
+            foreach (var e in Picked(screen))
+            {
+                if (e is Tap || e.ClassListContains("close-x")) return false;
+                if (e == card) inCard = true;
+            }
+            if (!inCard) return false;
+            var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
+            return p.y <= cardHead.worldBound.yMax;
+        }
+
+        /// <summary>Every frame: follows a finger dragging the sheet, then settles it down or up.</summary>
+        void UpdateSheet()
+        {
+            if (card.style.display != DisplayStyle.Flex) return;
+            if (sheetSpot == null)
+            {
+                if (backTo != null) UpdateBackDrag();
+                return;
+            }
+            // Down, the card slides down until only the top of it shows: down to the bottom of a
+            // spot's first row, or of one thing's heading, and a little room under that (empty: the
+            // next row's padding, or the gap above what comes next).
+            float keep;
+            if (sheetIsDrop)
+            {
+                if (cardHead == null) return;
+                keep = cardHead.worldBound.yMax - card.worldBound.yMin + 8f;
+            }
+            else
+            {
+                if (sheetFirstRow == null) return;
+                keep = sheetList.worldBound.yMin - card.worldBound.yMin + sheetFirstRow.layout.yMax + 10f;
+            }
+            var height = card.layout.height;
+            if (!(height > 0) || float.IsNaN(keep)) return;
+            sheetDownOffset = Mathf.Max(0f, height - keep);
+            if (float.IsNaN(sheetOffset)) sheetOffset = height; // just below the screen: slide up from there
+
+            if (Input.touchCount > 0)
+            {
+                var touch = Input.GetTouch(0);
+                if (touch.phase == TouchPhase.Began)
+                {
+                    sheetDragging = Input.touchCount == 1 && OnCardTop(touch.position);
+                    sheetDragFrom = touch.position.y;
+                    sheetDragStart = sheetOffset;
+                    sheetSpeed = 0f;
+                }
+                else if (sheetDragging)
+                {
+                    var up = (touch.position.y - sheetDragFrom) * root.worldBound.height / Screen.height;
+                    if (Mathf.Abs(up) > 10f) sheetMovedAt = Time.time; // a drag, not a tap
+                    var before = sheetOffset;
+                    sheetOffset = Mathf.Clamp(sheetDragStart - up, 0f, sheetDownOffset);
+                    if (Time.deltaTime > 0f) sheetSpeed = Mathf.Lerp(sheetSpeed, (before - sheetOffset) / Time.deltaTime, 0.5f);
+                    if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled || Input.touchCount > 1)
+                    {
+                        sheetDragging = false;
+                        // A flick goes its way; otherwise it settles wherever it's nearer.
+                        if (Mathf.Abs(up) > 10f)
+                            SetSheetDown(sheetSpeed > 500f ? false : sheetSpeed < -500f || sheetOffset > sheetDownOffset * 0.5f);
+                    }
+                }
+            }
+            else sheetDragging = false;
+
+            if (!sheetDragging)
+            {
+                var target = sheetDown ? sheetDownOffset : 0f;
+                sheetOffset = Mathf.Abs(sheetOffset - target) < 0.5f ? target : Mathf.Lerp(sheetOffset, target, 1f - Mathf.Exp(-Time.deltaTime / 0.07f));
+            }
+            card.style.translate = new Translate(0, sheetOffset);
         }
 
         /// <summary>Moves each pin to its drop's spot on screen; nearer pins drawn on top.</summary>
@@ -625,6 +853,61 @@ namespace Hololoco
         {
             selectedPin = id;
             foreach (var (key, entry) in pins) entry.pin.EnableInClassList("selected", key == id);
+        }
+
+        // ---------------------------------------------------------------- swiping from pin to pin
+
+        /// <summary>The pins on the map, nearest first: the order swiping goes through them.</summary>
+        List<string> PinOrder() => pins.Keys.Where(spots.ContainsKey).OrderBy(k => spots[k].Min(Metres)).ToList();
+
+        /// <summary>
+        /// A swipe sideways on the top of a pin's card: the next pin out (to the left) or back in
+        /// (to the right), going round. Its card opens and the camera glides to it.
+        /// </summary>
+        bool SwipeToPin(int direction)
+        {
+            if (mode != Mode.Map || panel != null) return false;
+            var order = PinOrder();
+            if (order.Count == 0) return false;
+            var at = card.style.display == DisplayStyle.Flex && selectedPin != null ? order.IndexOf(selectedPin) : -1;
+            var key = order[at < 0 ? 0 : (at + (direction < 0 ? 1 : -1) + order.Count) % order.Count];
+            OpenSpot(key, down: true);
+            var spot = spots[key][0];
+            Map.LookAt(spot.Lat, spot.Lng);
+            return true;
+        }
+
+        /// <summary>The interface element at a screen point, then each one it's inside.</summary>
+        IEnumerable<VisualElement> Picked(Vector2 screen)
+        {
+            if (root?.panel == null) yield break;
+            var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
+            for (var e = root.panel.Pick(p); e != null; e = e.parent) yield return e;
+        }
+
+        /// <summary>
+        /// Where a pin the camera glides to goes: the middle of the map that shows, between the
+        /// filters and the card, a little low because the pin stands above its spot.
+        /// </summary>
+        void UpdateLookHeight()
+        {
+            var height = root.worldBound.height;
+            if (root.panel == null || !(height > 0)) return;
+            var top = filters.worldBound.yMax;
+            if (eventFilters.style.display == DisplayStyle.Flex) top = Mathf.Max(top, eventFilters.worldBound.yMax);
+            var cardOpen = card.style.display == DisplayStyle.Flex && card.worldBound.height > 0;
+            var bottom = cardOpen ? card.worldBound.yMin : height * 0.75f;
+            Map.LookHeight = float.IsNaN(top) || float.IsNaN(bottom) || bottom - top < 80f
+                ? 0.5f
+                : Mathf.Clamp(1f - ((top + bottom) / 2f + 30f) / height, 0.3f, 0.8f);
+        }
+
+        /// <summary>"3 of 12 · swipe for the next", under the card's handle.</summary>
+        void AddPinCount(string key)
+        {
+            var order = PinOrder();
+            var at = order.IndexOf(key);
+            if (order.Count > 1 && at >= 0) card.Add(Text($"{at + 1} of {order.Count} · swipe for the next", "muted small center pin-count-line"));
         }
 
         // ================================================================ data
@@ -937,9 +1220,15 @@ namespace Hololoco
 
         Label cardDistance, cardWalk;
 
-        void SelectDrop(DropInfo drop)
+        /// <summary>
+        /// One thing's card. From a spot with several, pulling it down goes back to their list;
+        /// the only thing at its pin, it's a sheet: down shows just its heading (swiping to it
+        /// opens it that way), and dragging or flicking its top up, or tapping its heading, shows it all.
+        /// </summary>
+        void SelectDrop(DropInfo drop, bool down = false)
         {
             selectedDrop = drop;
+            EndSheet();
             var spotKey = SpotKey(drop);
             MarkSelectedPin(spotKey);
             Map.SetRoute(null);
@@ -949,10 +1238,20 @@ namespace Hololoco
             card.style.display = DisplayStyle.Flex;
 
             card.Add(Div("handle"));
-            // From a shared pin: the way back to everything there.
+            AddPinCount(spotKey);
+            // From a shared pin: the way back to everything there, this link or pulling the card down.
             if (spots.TryGetValue(spotKey, out var neighbours) && neighbours.Count > 1)
-                card.Add(Action($"‹ All {neighbours.Count} at {PlaceName(neighbours[0])}", () => ShowSpot(spotKey, neighbours), "link back-link"));
+            {
+                backTo = spotKey;
+                card.Add(Action($"‹ All {neighbours.Count} at {PlaceName(neighbours[0])}", BackToSpot, "link back-link"));
+            }
             var head = Div("row");
+            cardHead = head;
+            // Down, tapping the heading brings the whole card up (but not at the end of a drag).
+            head.AddManipulator(new Clickable(() =>
+            {
+                if (sheetIsDrop && sheetSpot != null && sheetDown && Time.time - sheetMovedAt > 0.25f) SetSheetDown(false);
+            }));
             head.Add(Thumb(drop.Type, drop.Rarity, drop.ObjectId, true));
             var info = Div("head-text");
             info.Add(drop.Found != null ? EventChip(drop.Found) : Chip(drop.Type, drop.Rarity));
@@ -991,6 +1290,16 @@ namespace Hololoco
             buttons.name = "buttons";
             card.Add(buttons);
             RenderCardDistance(true);
+            if (backTo == null)
+            {
+                sheetSpot = spotKey;
+                sheetIsDrop = true;
+                sheetDown = down;
+                sheetDragging = false;
+                // Down, it comes up from below the screen once its size is known (UpdateSheet).
+                sheetOffset = down ? float.NaN : 0f;
+                card.style.translate = down ? new Translate(0, Length.Percent(100)) : new Translate(0, 0);
+            }
             UpdateChrome();
         }
 
@@ -1015,7 +1324,7 @@ namespace Hololoco
             var buttons = card.Q("buttons");
             buttons.Clear();
             if (drop.Loose) buttons.Add(Text(drop.Mine ? "You left this here. Pick it back up any time." : "Someone left this here for anyone to pick up.", "muted mt-12"));
-            else if (drop.Mine) buttons.Add(Text("This one is yours.", "muted mt-12"));
+            else if (drop.Mine) buttons.Add(Text(TakesBack(drop) ? "This one is yours. Pick it back up any time." : "This one is yours.", "muted mt-12"));
             else if (drop.Captured && drop.QuestName == null) buttons.Add(Text("You've collected this one.", "muted mt-12"));
             if (close) buttons.Add(Action(CanTake(drop) ? "Open in AR" : "See it in AR", () => OpenInAr(drop), drop.Rarity == "rare" ? "rare" : "primary"));
             else
@@ -1081,8 +1390,14 @@ namespace Hololoco
             if (mode == Mode.Encounter && encounterDrop == drop) RenderArChoice();
         }
 
-        /// <summary>Whether this drop can go in your bag from AR: a capture, or picking up a left item.</summary>
-        static bool CanTake(DropInfo d) => d != null && (d.Loose || (!d.Mine && !(d.Captured && d.QuestName == null)));
+        /// <summary>
+        /// Whether this can go in your bag from AR: a capture (again, if you threw it away), an
+        /// item left on the map, or your own message or object picked back up.
+        /// </summary>
+        static bool CanTake(DropInfo d) => d != null && (d.Loose || (d.Mine ? TakesBack(d) : !(d.Captured && d.QuestName == null)));
+
+        /// <summary>Your own drop that can come back off the map; offers and quest or event stops are run from the website.</summary>
+        static bool TakesBack(DropInfo d) => d.Mine && !d.Loose && d.Type != "offer" && d.QuestName == null && !d.EventStop;
 
         Label arChipWords;
 
@@ -1135,7 +1450,7 @@ namespace Hololoco
             box.Add(Chip(drop.Type, drop.Rarity));
             box.Add(Text(drop.Title, "display"));
             box.Add(Text(drop.Savings ?? drop.OwnerName, "muted mt-4"));
-            var verb = drop.Loose ? "Pick it up" : "Capture";
+            var verb = drop.Loose || drop.Mine ? "Pick it up" : "Capture";
             box.Add(Text(take ? $"It stays right there. Walk up to it, then tap it or {verb}."
                 : drop.Mine ? "This one is yours. It stays right there; walk around it."
                 : "You've collected this one. It stays right there; walk around it.", "muted small mt-8"));
@@ -1156,48 +1471,21 @@ namespace Hololoco
 
         bool capturing;
 
-        Task TakeInAr() => encounterDrop?.Loose == true ? PickUpInAr() : CaptureInAr();
-
-        /// <summary>Picks up an item left on the map (someone else's, or your own back).</summary>
-        async Task PickUpInAr()
-        {
-            if (capturing || encounterDrop?.ItemId == null) return;
-            capturing = true;
-            var drop = encounterDrop;
-            try
-            {
-                var result = await Supabase.Rpc("pick_up_item", new JObject
-                {
-                    ["item_id"] = drop.ItemId, ["lat"] = Location.Lat, ["lng"] = Location.Lng,
-                    ["accuracy_m"] = Mathf.Max(Location.Accuracy, 1f),
-                });
-                if (result["player"] is JObject p) SetPlayer(p);
-                arUi.Clear();
-                StartCoroutine(AfterCapture(drop, result));
-                lastFetch = -999f;
-            }
-            catch (Exception e)
-            {
-                ShowToast(Words.For(e));
-            }
-            finally
-            {
-                capturing = false;
-            }
-        }
-
-        async Task CaptureInAr()
+        /// <summary>
+        /// Into the bag: an item left on the map (someone else's, or your own back), your own
+        /// drop back off the map, or a capture.
+        /// </summary>
+        async Task TakeInAr()
         {
             if (capturing || encounterDrop == null) return;
             capturing = true;
             var drop = encounterDrop;
+            var args = new JObject { ["lat"] = Location.Lat, ["lng"] = Location.Lng, ["accuracy_m"] = Mathf.Max(Location.Accuracy, 1f) };
+            if (drop.Loose) args["item_id"] = drop.ItemId;
+            else args["drop_id"] = drop.Id;
             try
             {
-                var result = await Supabase.Rpc("capture", new JObject
-                {
-                    ["drop_id"] = drop.Id, ["lat"] = Location.Lat, ["lng"] = Location.Lng,
-                    ["accuracy_m"] = Mathf.Max(Location.Accuracy, 1f),
-                });
+                var result = await Supabase.Rpc(drop.Loose ? "pick_up_item" : drop.Mine ? "take_back_drop" : "capture", args);
                 if (result["player"] is JObject p) SetPlayer(p);
                 arUi.Clear();
                 StartCoroutine(AfterCapture(drop, result));
@@ -1215,6 +1503,14 @@ namespace Hololoco
 
         IEnumerator AfterCapture(DropInfo drop, JToken result)
         {
+            // The companion, when it's on screen, goes and gets it first. It's in the bag
+            // already, so closing AR meanwhile just skips the rest.
+            if (Companion != null && Companion.CanFetch(Encounter.Placed))
+            {
+                arUi.Add(ArTop(() => SetMode(Mode.Map)));
+                yield return Companion.Fetch(Encounter.Placed, ArCamera);
+                if (mode != Mode.Encounter || encounterDrop != drop) yield break;
+            }
             yield return Encounter.Captured(drop.Json);
             arUi.Clear();
             arUi.Add(ArTop(() => SetMode(Mode.Map)));
@@ -1707,6 +2003,16 @@ namespace Hololoco
             P(Text("Settings", "strong section-title"));
             P(Toggle("Tell me when I'm near a drop", "hl.alerts", null));
             P(Toggle("3D buildings on the map", "hl.buildings", on => Map.SetBuildings(on)));
+            static string Fingers(bool oneFingerPans) => oneFingerPans
+                ? "One finger slides the map; two fingers turn and tilt it, and pinch to zoom."
+                : "One finger turns and tilts the map; two fingers slide it, and pinch to zoom.";
+            var fingers = Text(Fingers(Map.OneFingerPans), "muted small mt-4");
+            P(Toggle("One finger moves the map, two turn it", "hl.onefingerpans", on =>
+            {
+                Map.OneFingerPans = on;
+                fingers.text = Fingers(on);
+            }, false));
+            P(fingers);
 
             if (Supabase.SignedIn && player != null)
             {
@@ -1741,9 +2047,9 @@ namespace Hololoco
             }
         }
 
-        VisualElement Toggle(string label, string key, Action<bool> changed)
+        VisualElement Toggle(string label, string key, Action<bool> changed, bool byDefault = true)
         {
-            var toggle = new UnityEngine.UIElements.Toggle(label) { value = PlayerPrefs.GetInt(key, 1) == 1 };
+            var toggle = new UnityEngine.UIElements.Toggle(label) { value = PlayerPrefs.GetInt(key, byDefault ? 1 : 0) == 1 };
             toggle.AddToClassList("switch");
             toggle.RegisterValueChangedCallback(e =>
             {

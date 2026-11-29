@@ -350,6 +350,7 @@
 }
 
 .handle { align-self: center; width: 40px; height: 5px; border-radius: 3px; background-color: var(--track); margin-bottom: 14px; }
+.pin-count-line { margin-top: -6px; margin-bottom: 10px; }
 
 .close-x {
     position: absolute;

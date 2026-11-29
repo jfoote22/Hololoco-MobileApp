@@ -1,8 +1,11 @@
 // The home screen's map: a tilted Mapbox map of the streets around the player,
 // coloured by the skin, with 3D buildings, the player's avatar and a pulsing ring.
 // Drops are shown by the app as pins over the map (ScreenOf says where). One finger
-// orbits, two fingers pan and pinch. Everything here is on the map layer, seen only
-// by the map camera.
+// orbits, two fingers pan and pinch (OneFingerPans swaps them: one finger pans, two
+// twist to turn, move up and down to tilt, and pinch). Quick flicks on the top of the
+// app's card are passed to the app (Swiped, SwipedUp), which goes to the next pin and has
+// the camera glide to it (LookAt). Everything here is on the map layer, seen only by the
+// map camera.
 //
 // Coordinates: metres east (x) and north (z) of an origin near the player, from
 // Web Mercator scaled by cos(latitude), which is accurate over a few kilometres.
@@ -32,6 +35,20 @@ namespace Hololoco
         public bool ShowBuildings = true;
         /// <summary>Set by the app: whether a screen point is over its interface.</summary>
         public Func<Vector2, bool> IsOverUi = _ => false;
+        /// <summary>
+        /// Set by the app: a quick flick sideways on its interface where SwipesOverUi says one
+        /// can start, -1 to the left and 1 to the right. It says whether it did something with it.
+        /// </summary>
+        public Func<int, bool> Swiped = _ => false;
+        /// <summary>Set by the app: whether a flick can start here on its interface (the top of a pin's card). Never on the map.</summary>
+        public Func<Vector2, bool> SwipesOverUi = _ => false;
+        /// <summary>
+        /// Set by the app: a quick flick up that started where SwipesOverUi says one can, with
+        /// where it started. Says whether it did something.
+        /// </summary>
+        public Func<Vector2, bool> SwipedUp = _ => false;
+        /// <summary>Where on screen a spot the camera glides to ends up, from 0 at the bottom to 1 at the top.</summary>
+        public float LookHeight = 0.5f;
 
         // Camera
         public float Distance = 320f;
@@ -70,7 +87,13 @@ namespace Hololoco
         // Gestures
         Vector2 gestureStart;
         float gestureStartTime;
-        bool gestureOnUi, moved;
+        bool gestureOnUi, gestureSwipes, twoFingers, moved;
+        /// <summary>A flick is quicker than this, mostly sideways, and at least this share of the screen's width.</summary>
+        const float FlickSeconds = 0.35f, FlickWidth = 0.12f;
+
+        // Gliding to a spot (LookAt).
+        bool gliding;
+        Vector3 glideTo;
 
         Material groundMaterial, buildingMaterial, glowMaterial, avatarMaterial;
         string token;
@@ -148,6 +171,7 @@ namespace Hololoco
             buildings.Clear();
             centreTile = (-1, -1);
             hasPlayer = false;
+            gliding = false; // its spot was in the old coordinates
             SetPlayer(lat, lng, headingTarget);
             SetRoute(null);
         }
@@ -174,6 +198,34 @@ namespace Hololoco
         public void Recenter()
         {
             following = true;
+            gliding = false;
+        }
+
+        /// <summary>
+        /// Glides the camera to a spot, keeping its zoom and angle, so the spot ends up at
+        /// LookHeight up the middle of the screen. It stays there (Recenter goes back to the player).
+        /// </summary>
+        public void LookAt(double lat, double lng)
+        {
+            if (!hasOrigin) return;
+            following = false;
+            gliding = true;
+            glideTo = World(lat, lng);
+        }
+
+        /// <summary>
+        /// Where the ground is at a height up the middle of the screen (0 bottom, 1 top), from
+        /// the point the camera looks at. Moving the camera moves everything on screen alike,
+        /// so a spot goes to that height when the camera looks at the spot minus this.
+        /// </summary>
+        Vector3 GroundOffset(float height)
+        {
+            var rotation = Quaternion.Euler(Pitch, Bearing, 0);
+            var tan = Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            var ray = rotation * new Vector3(0f, (2f * height - 1f) * tan, 1f);
+            if (ray.y > -0.05f) return Vector3.zero; // at or above the horizon
+            var eye = rotation * Vector3.back * Distance;
+            return eye - ray * (eye.y / ray.y);
         }
 
         /// <summary>Draws a walking route (lat, lng pairs), or clears it.</summary>
@@ -212,7 +264,8 @@ namespace Hololoco
             if ((playerTarget - player).magnitude > 150f) player = playerTarget;
             else player = Vector3.Lerp(player, playerTarget, 1f - Mathf.Exp(-Time.deltaTime / 0.9f));
             heading = Mathf.LerpAngle(heading, headingTarget, 1f - Mathf.Exp(-Time.deltaTime / 0.35f));
-            if (following) focus = Vector3.Lerp(focus, player, 1f - Mathf.Exp(-6f * Time.deltaTime));
+            if (gliding) Glide();
+            else if (following) focus = Vector3.Lerp(focus, player, 1f - Mathf.Exp(-6f * Time.deltaTime));
 
             var rotation = Quaternion.Euler(Pitch, Bearing, 0);
             Camera.transform.position = focus - rotation * Vector3.forward * Distance;
@@ -267,6 +320,15 @@ namespace Hololoco
             }
         }
 
+        /// <summary>Most of the way there in about half a second, wherever the spot is.</summary>
+        void Glide()
+        {
+            var k = 1f - Mathf.Exp(-Time.deltaTime / 0.22f);
+            var target = glideTo - GroundOffset(LookHeight);
+            focus = Vector3.Lerp(focus, target, k);
+            if ((focus - target).magnitude < 0.05f) gliding = false;
+        }
+
         void HandleGestures()
         {
             if (Input.touchCount == 0) return;
@@ -276,24 +338,46 @@ namespace Hololoco
                 gestureStart = t0.position;
                 gestureStartTime = Time.time;
                 gestureOnUi = IsOverUi(t0.position);
+                gestureSwipes = gestureOnUi && SwipesOverUi(t0.position);
+                twoFingers = false;
                 moved = false;
+                if (!gestureOnUi) gliding = false; // a finger on the map takes over from a glide
+            }
+            if (Input.touchCount > 1) twoFingers = true;
+
+            // A quick flick on the top of the app's card: sideways, the app goes to the next pin;
+            // up, it opens a spot's list. On the map itself, one finger only ever moves the map.
+            if (Input.touchCount == 1 && t0.phase == TouchPhase.Ended && gestureSwipes && !twoFingers && IsFlick(t0.position))
+            {
+                Swiped(t0.position.x < gestureStart.x ? -1 : 1);
+                return;
+            }
+            if (Input.touchCount == 1 && t0.phase == TouchPhase.Ended && gestureSwipes && !twoFingers && IsFlickUp(t0.position))
+            {
+                SwipedUp(gestureStart);
+                return;
             }
             if (gestureOnUi) return;
 
             if (Input.touchCount == 1)
             {
                 // One finger orbits the camera around the player (or the point being looked at):
-                // sideways turns it, up and down tilts it.
+                // sideways turns it, up and down tilts it. Swapped (Me > Settings), it slides the map.
                 if (t0.phase == TouchPhase.Moved && (moved || (t0.position - gestureStart).magnitude > 18f))
                 {
                     moved = true;
-                    Bearing += t0.deltaPosition.x * 0.25f;
-                    Pitch = Mathf.Clamp(Pitch - t0.deltaPosition.y * 0.12f, 25f, 80f);
+                    if (OneFingerPans) Pan(t0.deltaPosition);
+                    else
+                    {
+                        Bearing += t0.deltaPosition.x * 0.25f;
+                        Tilt(t0.deltaPosition.y);
+                    }
                 }
             }
             else if (Input.touchCount == 2)
             {
-                // Two fingers pan across the ground and pinch to zoom.
+                // Two fingers pan across the ground and pinch to zoom. Swapped, they turn the map
+                // by twisting and tilt it by moving up and down together, and still pinch to zoom.
                 moved = true;
                 var t1 = Input.GetTouch(1);
                 var before0 = t0.position - t0.deltaPosition;
@@ -302,15 +386,50 @@ namespace Hololoco
                 var spanBefore = (before0 - before1).magnitude;
                 if (spanBefore > 1f) Distance = Mathf.Clamp(Distance * spanBefore / Mathf.Max(span, 1f), 60f, 1200f);
                 var middle = (t0.deltaPosition + t1.deltaPosition) / 2f;
-                if (middle.sqrMagnitude > 1f)
+                if (!OneFingerPans)
                 {
-                    following = false;
-                    var metresPerPixel = 2f * Distance * Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
-                    var right = Camera.transform.right;
-                    var forward = Vector3.ProjectOnPlane(Camera.transform.forward, Vector3.up).normalized;
-                    focus -= (right * middle.x + forward * middle.y / Mathf.Sin(Pitch * Mathf.Deg2Rad)) * metresPerPixel;
+                    if (middle.sqrMagnitude > 1f) Pan(middle);
+                }
+                else if (spanBefore > 20f)
+                {
+                    // The map turns with the fingers.
+                    Bearing += Mathf.DeltaAngle(Angle(before1 - before0), Angle(t1.position - t0.position));
+                    Tilt(middle.y);
                 }
             }
+        }
+
+        /// <summary>Swaps the gestures: one finger slides the map, and two turn and tilt it.</summary>
+        public bool OneFingerPans;
+
+        static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
+
+        void Tilt(float pixelsUp) => Pitch = Mathf.Clamp(Pitch - pixelsUp * 0.12f, 25f, 80f);
+
+        /// <summary>Slides the map so the ground under the finger moves with it.</summary>
+        void Pan(Vector2 pixels)
+        {
+            following = false;
+            var metresPerPixel = 2f * Distance * Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
+            var right = Camera.transform.right;
+            var forward = Vector3.ProjectOnPlane(Camera.transform.forward, Vector3.up).normalized;
+            focus -= (right * pixels.x + forward * pixels.y / Mathf.Sin(Pitch * Mathf.Deg2Rad)) * metresPerPixel;
+        }
+
+        bool IsFlick(Vector2 end)
+        {
+            var d = end - gestureStart;
+            return Time.time - gestureStartTime <= FlickSeconds
+                   && Mathf.Abs(d.x) >= Mathf.Max(Screen.width * FlickWidth, 60f)
+                   && Mathf.Abs(d.x) >= 2f * Mathf.Abs(d.y);
+        }
+
+        bool IsFlickUp(Vector2 end)
+        {
+            var d = end - gestureStart;
+            return Time.time - gestureStartTime <= FlickSeconds
+                   && d.y >= Mathf.Max(Screen.height * 0.05f, 60f)
+                   && d.y >= 2f * Mathf.Abs(d.x);
         }
 
         // ------------------------------------------------------------------ tiles
