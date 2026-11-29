@@ -50,6 +50,8 @@ MonoBehaviour:
   Character: {fileID: 4459814078804004288}
   Body: {fileID: 5332953147975571382}
   Waving: {fileID: 8637542651566782641, guid: 066b6944106733b48becb49f619699f5, type: 3}
+  Jumping: {fileID: 447394314058108670, guid: ec20c225c5221fd4fb5c24b0ae7cb89c, type: 3}
+  Walking: {fileID: 7891554542752352553, guid: 36a7def834284d9439ed145a5a8b3b3d, type: 3}
   Side: 0
   Along: 0.55
   Height: 0.75

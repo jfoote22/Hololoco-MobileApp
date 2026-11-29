@@ -66,7 +66,13 @@ namespace Hololoco
         Color colour = Color.white;
         Transform model;
         float modelSize;
-        bool going;
+        bool going, held;
+        float alpha = 1f;
+
+        /// <summary>The drop's model, once it's loaded (for the companion to carry).</summary>
+        public Transform Model => model;
+        /// <summary>How big the model is drawn, in metres across its widest side.</summary>
+        public float ModelMetres => modelSize;
 
         void Awake()
         {
@@ -168,6 +174,24 @@ namespace Hololoco
             Fade(0);
         }
 
+        /// <summary>
+        /// The companion has picked it up and moves the model now: it stops spinning and
+        /// bobbing, can't be tapped, and the ring, beam and sparkles fade. Take still puts it
+        /// in the bag afterwards.
+        /// </summary>
+        public IEnumerator Lifted(float seconds)
+        {
+            going = held = true;
+            if (model != null)
+                foreach (var c in model.GetComponentsInChildren<Collider>()) c.enabled = false;
+            for (var t = 0f; t < seconds; t += Time.deltaTime)
+            {
+                Fade(1 - t / seconds);
+                yield return null;
+            }
+            Fade(0);
+        }
+
         /// <summary>Left where it is: the model sinks into its ring and fades away.</summary>
         public IEnumerator Leave()
         {
@@ -188,6 +212,8 @@ namespace Hololoco
 
         void Fade(float alpha)
         {
+            // Only ever fainter: once lifted and faded, taking it doesn't bring the ring back.
+            alpha = this.alpha = Mathf.Min(alpha, this.alpha);
             if (ringMaterial != null) ringMaterial.SetColor("_Color", WithAlpha(colour, alpha));
             if (alpha >= 1f) return;
             if (Beam != null) Beam.gameObject.SetActive(false);
@@ -197,7 +223,7 @@ namespace Hololoco
 
         void Update()
         {
-            if (model != null)
+            if (model != null && !held)
             {
                 model.Rotate(Vector3.up, ModelSpin * Time.deltaTime, Space.Self);
                 if (!going && ModelBob > 0f) model.localPosition = Vector3.up * (Mathf.Sin(Time.time * 2f) * ModelBob);

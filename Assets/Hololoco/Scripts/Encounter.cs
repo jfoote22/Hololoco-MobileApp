@@ -55,6 +55,8 @@ namespace Hololoco
         public string FindingWords { get; private set; } = "Starting the camera…";
         /// <summary>Where the item stands in the world, once it's placed.</summary>
         public Vector3? Position => pickup != null ? pickup.transform.position : null;
+        /// <summary>The item on show, once it's placed (for the companion to fetch).</summary>
+        public Pickup Placed => pickup;
 
         /// <summary>Whether a collider belongs to the drop on show (for tap to capture).</summary>
         public bool IsPart(Collider c) => pickup != null && c != null && c.transform.IsChildOf(pickup.transform);
