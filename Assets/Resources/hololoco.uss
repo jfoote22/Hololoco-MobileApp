@@ -922,4 +922,8 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
 /* Events: rows with what, when and where, and a sheet with everything. */
 .event-row { align-items: flex-start; }
 .count-badge.event-mark { min-width: 0; padding: 0 9px; font-size: 12px; margin-top: 2px; }
-.event-sheet { max-height: 620px; }
+.event-sheet { max-height: 520px; margin-top: 4px; }
+/* A sheet's top that drags down to close it: the handle in the middle, the X on the right. */
+.sheet-bar { flex-direction: row; justify-content: flex-end; align-items: center; height: 34px; margin-top: -12px; margin-bottom: 8px; }
+.sheet-bar > .handle { position: absolute; left: 50%; top: 4px; translate: -20px 0; margin: 0; }
+.sheet-bar > .close-x { position: relative; right: 0; top: 0; }

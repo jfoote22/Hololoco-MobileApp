@@ -840,6 +840,7 @@ namespace Hololoco
             if (routeTo != null) UpdateDirections();
             if (mode == Mode.Map && panel == null) PlacePins();
             if (mode == Mode.Map) UpdateSheet();
+            UpdateDragToClose();
             if (mode == Mode.Map) UpdateLookHeight();
             if (mode != Mode.Map) UpdateAr();
             HandleArTap();
@@ -1439,9 +1440,9 @@ namespace Hololoco
         }
 
         /// <summary>
-        /// A pin put on the map by Locate in the bag, when the item's own pin isn't loaded (far
-        /// off, or gone): made from the item's copy of it. It shows whatever the filter, until
-        /// its card is closed.
+        /// A pin put on the map by Locate (in the bag) or Focus (on an event's sheet): a stand-in
+        /// made from the item's copy when its own pin isn't loaded, or the pin itself when the
+        /// filter hides it. It shows whatever the filter, until its card is closed.
         /// </summary>
         DropInfo located;
 
@@ -3803,6 +3804,12 @@ namespace Hololoco
                 Map.LookAt(lat, lng);
                 return;
             }
+            // Shown whatever the filter, till its card closes.
+            if (located != pin && !Passes(pin))
+            {
+                located = pin;
+                ApplyFilter();
+            }
             SelectDrop(pin, true);
             FocusOn(pin);
         }
@@ -4748,13 +4755,18 @@ namespace Hololoco
         {
             var box = Overlay("at-bottom");
             var overlay = box.parent;
-            var scroll = Scrolling();
-            scroll.AddToClassList("event-sheet");
-            box.Add(scroll);
-            void Add(VisualElement x) => scroll.Add(x);
+            void Close() => overlay.RemoveFromHierarchy();
             var f = e.Found;
-            // Laid out as the event's card on the map: the heading, the date box with how far on
-            // its right, the address and price, then what it says.
+            // Laid out as the event's card on the map. Its top stays put and, as on the map, drags
+            // down to close it: the handle and the X, then the heading with Focus on its right.
+            var top = Div("sheet-top");
+            var bar = Div("sheet-bar");
+            bar.Add(Div("handle"));
+            var x = Div("close-x");
+            x.Add(new Icon("close", 20));
+            x.AddManipulator(new Clickable(Close));
+            bar.Add(x);
+            top.Add(bar);
             var head = Div("row");
             head.Add(Thumb(e.Type, e.Rarity, e.ObjectId, true));
             var info = Div("head-text beside-focus");
@@ -4763,7 +4775,26 @@ namespace Hololoco
             var venue = f != null ? f.Venue : e.OwnerName;
             if (!string.IsNullOrEmpty(venue)) info.Add(Text(venue, "muted mt-2"));
             head.Add(info);
-            Add(head);
+            // Focus: the map, gliding to the event's pin.
+            var focus = Div("focus-tile");
+            focus.Add(new Icon("recenter", 30));
+            focus.Add(Text("Focus", "small"));
+            focus.AddManipulator(new Clickable(() =>
+            {
+                Close();
+                ShowOnMap(e);
+            }));
+            head.Add(focus);
+            top.Add(head);
+            box.Add(top);
+            DragToClose(box, top, Close);
+
+            // Below the top, the rest scrolls: the date box with how far on its right, the address
+            // and price, what it says, and the buttons.
+            var scroll = Scrolling();
+            scroll.AddToClassList("event-sheet");
+            box.Add(scroll);
+            void Add(VisualElement el) => scroll.Add(el);
             Add(InfoBox(e, out var distance, out var travel));
             if (Location.HasFix)
             {
@@ -4789,7 +4820,6 @@ namespace Hololoco
             else if (tickets != null) way.Add(Action("Tickets", () => Application.OpenURL(tickets), "secondary"));
             buttons.Add(way);
             if (page != null && tickets != null) buttons.Add(Action("Tickets", () => Application.OpenURL(tickets), "secondary"));
-            buttons.Add(Action("Close", () => overlay.RemoveFromHierarchy(), "link"));
             Add(buttons);
             // The list buttons change in place.
             EventSheetRefresh = () =>
@@ -4801,6 +4831,100 @@ namespace Hololoco
 
         /// <summary>Redraws the open event sheet after its list buttons change it.</summary>
         Action EventSheetRefresh;
+
+        /// <summary>
+        /// From an event's sheet: back to the map, gliding to its pin, with its card (down, so the
+        /// map shows). An event whose pin isn't loaded gets a stand-in, as Locate in the bag does.
+        /// </summary>
+        void ShowOnMap(DropInfo e)
+        {
+            ClosePanel();
+            var pin = Everything().FirstOrDefault(d => d.Id == e.Id) ?? e;
+            // Shown whatever the filter (a quests-only map hides events), till its card closes.
+            if (!Everything().Contains(pin) || !Passes(pin))
+            {
+                located = pin;
+                ApplyFilter();
+            }
+            SelectDrop(pin, true);
+            FocusOn(pin);
+        }
+
+        // ---------------------------------------------------------------- sheets that drag down to close
+
+        // A sheet from the bottom (an event's) whose top, dragged down, takes it down with the finger:
+        // let go past a quarter of its height, or flick it, and it closes; otherwise it springs back.
+        VisualElement dragBox, dragTop;
+        Action dragClose;
+        bool dragging, dragClosing;
+        float dragFrom, dragOffset, dragSpeed;
+
+        void DragToClose(VisualElement box, VisualElement top, Action close)
+        {
+            dragBox = box;
+            dragTop = top;
+            dragClose = close;
+            dragging = dragClosing = false;
+            dragOffset = 0f;
+        }
+
+        void UpdateDragToClose()
+        {
+            if (dragBox == null) return;
+            if (dragBox.panel == null)
+            {
+                dragBox = null; // closed some other way
+                return;
+            }
+            var height = dragBox.layout.height;
+            if (dragClosing)
+            {
+                // Slides the rest of the way down, then goes.
+                dragOffset = Mathf.Lerp(dragOffset, height + 40f, 1f - Mathf.Exp(-Time.deltaTime / 0.05f));
+                dragBox.style.translate = new Translate(0, dragOffset);
+                if (dragOffset >= height)
+                {
+                    var close = dragClose;
+                    dragBox = null;
+                    close();
+                }
+                return;
+            }
+            if (Input.touchCount > 0)
+            {
+                var touch = Input.GetTouch(0);
+                if (touch.phase == TouchPhase.Began)
+                {
+                    dragging = Input.touchCount == 1 && OnDragTop(touch.position);
+                    dragFrom = touch.position.y;
+                    dragSpeed = 0f;
+                }
+                else if (dragging)
+                {
+                    var before = dragOffset;
+                    dragOffset = Mathf.Max(0f, (dragFrom - touch.position.y) * root.worldBound.height / Screen.height);
+                    if (Time.deltaTime > 0f) dragSpeed = Mathf.Lerp(dragSpeed, (dragOffset - before) / Time.deltaTime, 0.5f);
+                    if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled || Input.touchCount > 1)
+                    {
+                        dragging = false;
+                        dragClosing = dragOffset > height * 0.25f || (dragSpeed > 500f && dragOffset > 20f);
+                    }
+                }
+            }
+            else dragging = false;
+            if (!dragging && !dragClosing)
+                dragOffset = dragOffset < 0.5f ? 0f : Mathf.Lerp(dragOffset, 0f, 1f - Mathf.Exp(-Time.deltaTime / 0.07f));
+            dragBox.style.translate = new Translate(0, dragOffset);
+        }
+
+        /// <summary>On the sheet's top, but not on its X, Focus or a button.</summary>
+        bool OnDragTop(Vector2 screen)
+        {
+            foreach (var e in Picked(screen))
+                if (e is Tap || e.ClassListContains("close-x") || e.ClassListContains("focus-tile")) return false;
+            var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
+            return dragTop.worldBound.Contains(p);
+        }
 
         // ================================================================ friends
 
