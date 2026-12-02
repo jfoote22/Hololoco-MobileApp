@@ -21,8 +21,8 @@
 //               compass); from the bag, right in front of you. A chip says which way
 //               it is. Capture it, or pick it up (an item someone left, or your own
 //               message or object back off the map), leave it, take a photo.
-//   Bag         what you've collected: Redeem (a code for the counter), View in AR,
-//               Leave it here (for someone else), Throw away.
+//   Bag         what you've collected, turning on a turntable: View in AR, Redeem (a code
+//               for the counter), drop it here for friends or anyone, send it to a friend.
 //   Me          level and XP, the Look (skin), settings, your trading name, sign out.
 //   +           leave a message where you're standing.
 //
@@ -343,6 +343,7 @@ namespace Hololoco
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
             };
             pageScroll.AddToClassList("page-scroll");
+            Preview.TileViewport = pageScroll;
             pageScroll.contentContainer.AddToClassList("page-body");
             page.Add(pageScroll);
             root.Add(page);
@@ -578,8 +579,16 @@ namespace Hololoco
             UpdateChrome();
         }
 
-        void CloseCard()
+        void CloseCard() => CloseCard(false);
+
+        /// <summary>Closes the pin's card; a pin Locate put on the map goes with it, unless it's kept.</summary>
+        void CloseCard(bool keepLocated)
         {
+            if (located != null && !keepLocated && routeTo != located)
+            {
+                located = null;
+                ApplyFilter();
+            }
             EndSheet();
             spotScrolledTo = 0f;
             card.style.display = DisplayStyle.None;
@@ -1425,8 +1434,16 @@ namespace Hololoco
             var all = nearby.ToList();
             foreach (var d in afar.Concat(aroundTown))
                 if (ids.Add(d.Id)) all.Add(d);
+            if (located != null && ids.Add(located.Id)) all.Add(located);
             return all;
         }
+
+        /// <summary>
+        /// A pin put on the map by Locate in the bag, when the item's own pin isn't loaded (far
+        /// off, or gone): made from the item's copy of it. It shows whatever the filter, until
+        /// its card is closed.
+        /// </summary>
+        DropInfo located;
 
         bool InReach(DropInfo d) => eventWithin <= 0f || Metres(d) <= eventWithin;
 
@@ -1453,7 +1470,7 @@ namespace Hololoco
         void ApplyFilter()
         {
             var everything = Everything();
-            var shown = everything.Where(Passes).ToList();
+            var shown = everything.Where(d => d == located || Passes(d)).ToList();
             if (pinFilter == "events") RenderEventFilters(everything.Where(d => d.Found != null && InReach(d)).ToList());
             Map.ShowDrops(shown);
             SyncPins(shown);
@@ -1621,7 +1638,9 @@ namespace Hololoco
                 nearbyStrip.Add(empty);
             }
             // "All" counts what's in sight; the events around town have their own filter.
-            var count = pinFilter == "all" ? others.Count(d => d.Found == null || Metres(d) <= Map.SightRadius) : others.Count;
+            // A pin Locate put on the map isn't nearby: it isn't counted.
+            var count = pinFilter == "all" ? others.Count(d => d != located && (d.Found == null || Metres(d) <= Map.SightRadius))
+                : others.Count(d => d != located);
             countPill.text = pinFilter switch
             {
                 "events" => count == 1 ? "1 event around town" : $"{count} events around town",
@@ -2027,7 +2046,7 @@ namespace Hololoco
         /// <summary>From a card or a sheet: the way there on the map (the card closes so the map shows).</summary>
         void Directions(DropInfo to, string travel = null)
         {
-            CloseCard();
+            CloseCard(to == located);
             _ = StartDirections(to, travel);
         }
 
@@ -3312,20 +3331,24 @@ namespace Hololoco
         // ---------------------------------------------------------------- bag
 
         /// <summary>
-        /// The bag, a tab for each kind of thing. Offers and objects are tangible and share
-        /// the bag's spaces; events have their own 50; messages (numbered copies, kept as
-        /// keepsakes) take none. Collectibles come later.
+        /// The bag, in four tabs: Offers (held: exactly what fills the bag's spaces);
+        /// Collectibles (3D objects, the items of collections, and kept messages); Awards (for
+        /// finishing a collection, a community set or a hunt); and Redeemed/Dropped (coupons
+        /// used, or left on the map). Only offers, coupons worth real goods and services, use
+        /// the bag's spaces.
         /// </summary>
         void RenderBag()
         {
+            // Tabs that are gone: Events left the bag, and Objects and Messages are in Collectibles.
             if (bagFilter == "events") bagFilter = "offers";
+            if (bagFilter is "objects" or "messages") bagFilter = "collectibles";
             var shown = bag.Where(i => (string)i["status"] != "discarded").ToList();
             int Count(string shelf) => shown.Count(i => ShelfOf(i) == shelf && (string)i["status"] == "held");
-            var used = (int?)player?["bagUsed"] ?? Count("offers") + Count("objects");
+            var used = (int?)player?["bagUsed"] ?? Count("offers");
             var slots = (int?)player?["bagSlots"] ?? 10;
             var eventsHeld = (int?)player?["eventsHeld"] ?? Count("events");
             var eventSlots = (int?)player?["eventSlots"] ?? 50;
-            var inBag = bagFilter == "offers" || bagFilter == "objects";
+            var inBag = bagFilter == "offers";
 
             var head = Div("row");
             head.Add(Text("Your bag", "h1 grow"));
@@ -3334,9 +3357,7 @@ namespace Hololoco
                 var right = new VisualElement();
                 right.style.alignItems = Align.FlexEnd;
                 right.Add(Text(inBag ? $"{used} of {slots} spaces"
-                    : bagFilter == "events" ? $"{eventsHeld} of {eventSlots} events"
-                    : bagFilter == "messages" ? $"{Count("messages")} kept · no limit"
-                    : bagFilter == "redeemed" ? "Last 30 days"
+                    : bagFilter == "redeemed" ? "Used, or left on the map"
                     : "", "strong small"));
                 if (inBag)
                 {
@@ -3359,7 +3380,7 @@ namespace Hololoco
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
             };
             tabs.AddToClassList("bag-tabs");
-            foreach (var (id, label) in new[] { ("offers", "Offers"), ("objects", "Objects"), ("messages", "Messages"), ("collectibles", "Collectibles"), ("redeemed", "Redeemed") })
+            foreach (var (id, label) in new[] { ("offers", "Offers"), ("collectibles", "Collectibles"), ("awards", "Awards"), ("redeemed", "Redeemed/Dropped") })
             {
                 var n = shown.Count(i => TabOf(i) == id);
                 var s = new Tap(n > 0 ? $"{label} {n}" : label, () => { bagFilter = id; RenderPanel(); });
@@ -3369,10 +3390,17 @@ namespace Hololoco
             }
             P(tabs);
 
+            // Tiles' models stay loaded while their items are in the bag, so the tabs switch at once.
+            Preview.KeepTiles(shown.Select(i => (string)i["id"]).ToHashSet());
             var here = shown.Where(i => TabOf(i) == bagFilter).ToList();
             if (bagFilter == "collectibles" && here.Count > 0)
             {
                 RenderCollectibles(here);
+                return;
+            }
+            if (bagFilter == "awards" && here.Count > 0)
+            {
+                RenderAwards(here);
                 return;
             }
             if (here.Count == 0)
@@ -3381,11 +3409,9 @@ namespace Hololoco
                 empty.Add(Text(bagFilter switch
                 {
                     "offers" => "No offers yet. Capture a business's deal on the map, then redeem it at the counter.",
-                    "objects" => "No 3D objects yet. Capture one on the map to keep it here.",
-                    "messages" => "No messages yet. Capturing a message keeps a numbered copy here; the message stays on the map for others.",
-                    "events" => "No events yet. Capture a show, game or giveaway on the map to keep it here.",
-                    "redeemed" => "Nothing redeemed lately. Coupons you use move here on their own, and stay for 30 days.",
-                    _ => "No collectibles yet. Find the items of a collection on the map, each copy numbered; finishing a collection or a trail gives its award here.",
+                    "awards" => "No awards yet. Finish a collection, a hunt or a community set to earn one, numbered in the order people finish.",
+                    "redeemed" => "Nothing redeemed or dropped lately. Coupons you use stay here for 30 days, and ones you drop on the map stay until someone picks them up.",
+                    _ => "Nothing here yet. The 3D objects, collection items and messages you pick up on the map are kept here.",
                 }, "muted"));
                 P(empty);
             }
@@ -3395,52 +3421,119 @@ namespace Hololoco
                 foreach (var item in here) grid.Add(BagTile(item));
                 P(grid);
             }
-            var room = inBag ? slots - used : bagFilter == "events" ? eventSlots - eventsHeld : 0;
-            if (room > 0)
-                P(Text(inBag ? (room == 1 ? "Room for 1 more offer or object" : $"Room for {room} more offers or objects")
-                    : room == 1 ? "Room for 1 more event" : $"Room for {room} more events", "room"));
+            if (inBag) RoomLine(slots - used);
         }
 
+        /// <summary>"Room for 3 more offers", under the offers that fill the bag's spaces.</summary>
+        void RoomLine(int room)
+        {
+            if (room > 0) P(Text(room == 1 ? "Room for 1 more offer" : $"Room for {room} more offers", "room"));
+        }
+
+        /// <summary>A part of a tab: its name, and a word or count on the right.</summary>
+        static VisualElement SectionHead(string title, string right)
+        {
+            var head = Div("row bag-section");
+            head.Add(Text(title, "title grow"));
+            head.Add(Text(right, "muted small"));
+            return head;
+        }
+
+        /// <summary>Which part of the Collectibles tab an item goes in.</summary>
+        static string SectionOf(JToken item) =>
+            item["drop"].At("collectible") is JObject ? "collections" : ShelfOf(item) == "messages" ? "messages" : "objects";
+
+        /// <summary>Collections folded shut on the Collectibles tab (kept on the phone).</summary>
+        HashSet<string> foldedCollections;
+
         /// <summary>
-        /// The Collectibles tab: each collection with how many of its items you hold, your
-        /// copies in its order, an outline for each one still to find, and its award.
+        /// The Collectibles tab, in three parts: 3D objects; each collection, with your copies in
+        /// its order and an outline for each one still to find, folding shut with a tap on its
+        /// name; and the messages you've kept. None of them use the bag's spaces.
         /// </summary>
         void RenderCollectibles(List<JToken> items)
         {
-            static string CollectionOf(JToken i) =>
-                (string)i["drop"].At("collectible").At("collectionId") ?? (string)i["drop"].At("award").At("collectionId") ?? "";
-            static bool TrailAward(JToken i) => (string)i["drop"].At("award").At("trailId") != null;
-            var trailAwards = items.Where(TrailAward).ToList();
-            foreach (var group in items.Where(i => !TrailAward(i)).GroupBy(CollectionOf))
+            var objects = items.Where(i => SectionOf(i) == "objects").ToList();
+            var copies = items.Where(i => SectionOf(i) == "collections").ToList();
+            var messages = items.Where(i => SectionOf(i) == "messages").ToList();
+
+            if (objects.Count > 0)
             {
-                var copies = group.Where(i => i["drop"].At("collectible") is JObject).ToList();
-                var award = group.FirstOrDefault(i => i["drop"].At("award") is JObject);
-                var name = (string)copies.FirstOrDefault()?["drop"].At("collectible").At("collection")
-                           ?? (string)award?["drop"].At("award").At("collection") ?? "A collection";
-                // The newest count of items any copy knows of: the collection may have grown.
-                var count = copies.Select(i => (int?)i["drop"].At("collectible").At("count") ?? 0)
-                    .Concat(new[] { (int?)award?["drop"].At("award").At("count") ?? 0 }).Max();
-                var held = copies.Where(i => (string)i["status"] == "held")
-                    .Select(i => (int?)i["drop"].At("collectible").At("position") ?? 0).Distinct().Count();
-                var head = Div("row collection-head");
-                head.Add(Text(name, "strong grow"));
-                head.Add(Text(award != null ? "Finished" : $"{held} of {count}", "muted small"));
-                P(head);
+                P(SectionHead("Objects", objects.Count.ToString()));
                 var grid = Div("grid");
-                if (award != null) grid.Add(BagTile(award));
-                var byPosition = copies.GroupBy(i => (int?)i["drop"].At("collectible").At("position") ?? 0).ToDictionary(g => g.Key, g => g.First());
-                for (var position = 1; position <= count; position++)
-                    grid.Add(byPosition.TryGetValue(position, out var copy) ? BagTile(copy) : MissingTile(position, count));
+                foreach (var item in objects) grid.Add(BagTile(item));
                 P(grid);
             }
-            if (trailAwards.Count > 0)
+
+            if (copies.Count > 0)
             {
-                var head = Div("row collection-head");
-                head.Add(Text("Trails finished", "strong grow"));
-                head.Add(Text(trailAwards.Count.ToString(), "muted small"));
-                P(head);
+                foldedCollections ??= new HashSet<string>(PlayerPrefs.GetString("hl.folded", "").Split(',', StringSplitOptions.RemoveEmptyEntries));
+                var groups = copies.GroupBy(i => (string)i["drop"].At("collectible").At("collectionId") ?? "").ToList();
+                P(SectionHead("Collections", groups.Count.ToString()));
+                foreach (var group in groups)
+                {
+                    var id = group.Key;
+                    var name = (string)group.First()["drop"].At("collectible").At("collection") ?? "A collection";
+                    // The newest count of items any copy knows of: the collection may have grown.
+                    var count = group.Select(i => (int?)i["drop"].At("collectible").At("count") ?? 0).Max();
+                    var held = group.Where(i => (string)i["status"] == "held")
+                        .Select(i => (int?)i["drop"].At("collectible").At("position") ?? 0).Distinct().Count();
+                    var finished = bag.Any(i => (string)i["status"] != "discarded" && (string)i["drop"].At("award").At("collectionId") == id);
+                    var open = !foldedCollections.Contains(id);
+
+                    var head = Div("row collection-head fold-head");
+                    head.Add(Text(name, "strong grow"));
+                    head.Add(Text(finished ? "Finished" : $"{held} of {count}", "muted small"));
+                    var chevron = new Icon("chevron", 18);
+                    chevron.AddToClassList("fold-chevron");
+                    head.Add(chevron);
+                    var grid = Div("grid");
+                    var byPosition = group.GroupBy(i => (int?)i["drop"].At("collectible").At("position") ?? 0).ToDictionary(g => g.Key, g => g.First());
+                    for (var position = 1; position <= count; position++)
+                        grid.Add(byPosition.TryGetValue(position, out var copy) ? BagTile(copy) : MissingTile(position, count));
+                    void SetOpen(bool on)
+                    {
+                        grid.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+                        chevron.style.rotate = new Rotate(new Angle(on ? 90f : 0f, AngleUnit.Degree));
+                    }
+                    SetOpen(open);
+                    // Folds in place, so the page keeps its scroll.
+                    head.AddManipulator(new Clickable(() =>
+                    {
+                        open = !open;
+                        if (open) foldedCollections.Remove(id);
+                        else foldedCollections.Add(id);
+                        PlayerPrefs.SetString("hl.folded", string.Join(",", foldedCollections));
+                        SetOpen(open);
+                    }));
+                    P(head);
+                    P(grid);
+                }
+            }
+
+            if (messages.Count > 0)
+            {
+                P(SectionHead("Messages", messages.Count == 1 ? "1 kept" : $"{messages.Count} kept"));
                 var grid = Div("grid");
-                foreach (var award in trailAwards) grid.Add(BagTile(award));
+                foreach (var item in messages) grid.Add(BagTile(item));
+                P(grid);
+            }
+        }
+
+        /// <summary>Awards for finishing things: collections, community sets, then hunts.</summary>
+        void RenderAwards(List<JToken> awards)
+        {
+            // An award says what it was for: a collection, or a trail of kind "tour" (a community
+            // set) or "trail" (a hunt; also an older award whose trail is gone).
+            static string ForWhat(JToken i) => (string)i["drop"].At("award").At("trailId") == null ? "collection"
+                : (string)i["drop"].At("award").At("kind") == "tour" ? "community" : "hunt";
+            foreach (var (what, title) in new[] { ("collection", "Collections completed"), ("community", "Community completed"), ("hunt", "Hunts completed") })
+            {
+                var list = awards.Where(i => ForWhat(i) == what).ToList();
+                if (list.Count == 0) continue;
+                P(SectionHead(title, list.Count.ToString()));
+                var grid = Div("grid");
+                foreach (var item in list) grid.Add(BagTile(item));
                 P(grid);
             }
         }
@@ -3476,8 +3569,20 @@ namespace Hololoco
             }
         }
 
-        /// <summary>The bag tab an item shows on: its shelf, or Redeemed once it's been used.</summary>
-        static string TabOf(JToken item) => (string)item["status"] == "redeemed" ? "redeemed" : ShelfOf(item);
+        /// <summary>
+        /// The bag tab an item shows on: Redeemed/Dropped for a coupon used or left on the map
+        /// (so Offers is exactly what fills the bag's spaces); Awards for finishing something;
+        /// Offers; everything else (objects, collection items, messages) Collectibles.
+        /// </summary>
+        static string TabOf(JToken item) =>
+            (string)item["status"] == "redeemed" ? "redeemed"
+            : item["drop"].At("award") is JObject ? "awards"
+            : ShelfOf(item) switch
+            {
+                "offers" => (string)item["status"] == "dropped" ? "redeemed" : "offers",
+                "events" => "events",
+                _ => "collectibles",
+            };
 
         /// <summary>Which tab an item goes on (the database says; this is for an older answer).</summary>
         static string ShelfOf(JToken item)
@@ -3508,7 +3613,17 @@ namespace Hololoco
             var tile = Div("tile");
             var inner = Div("tile-inner");
             var art = Div("tile-art " + RarityClass("thumb", kind, rarity));
-            art.Add(new Icon(Icon.For(kind, (string)drop.At("objectId")), 48));
+            var icon = new Icon(Icon.For(kind, (string)drop.At("objectId")), 48);
+            art.Add(icon);
+            // Everything but redeemed coupons turns on its turntable once its model is in; the
+            // icon shows until then (and stays if the model can't load).
+            if (TabOf(item) is "offers" or "collectibles" or "awards")
+                Preview.TileFor((string)item["id"], drop, art, picture =>
+                {
+                    art.style.backgroundImage = new StyleBackground(Background.FromRenderTexture(picture));
+                    art.AddToClassList("tile-art-3d");
+                    icon.style.display = DisplayStyle.None;
+                });
             var badge = Text(status == "redeemed" ? "Redeemed" : status == "dropped" ? "On the map"
                 : drop.At("award") is JObject ? "Award"
                 : kind == "offer" || drop.At("collectible") is JObject ? Words.Rarity(rarity)
@@ -3536,8 +3651,14 @@ namespace Hololoco
                 Preview.SetVisible(false);
             }
 
+            // The item turning on its turntable. The picture takes the box's shape, so it fills it.
             var preview = Div("preview");
-            preview.style.backgroundImage = new StyleBackground(Background.FromRenderTexture(Preview.Texture));
+            void ShowPicture() => preview.style.backgroundImage = new StyleBackground(Background.FromRenderTexture(Preview.Texture));
+            ShowPicture();
+            preview.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Preview.Fit(e.newRect.width, e.newRect.height)) ShowPicture();
+            });
             box.Add(preview);
             Preview.Show(item["drop"]);
             Preview.SetVisible(true);
@@ -3545,12 +3666,27 @@ namespace Hololoco
             var kind = (string)item["kind"];
             var status = (string)item["status"];
             var offer = item["drop"].At("offer");
-            var chip = Chip(kind, (string)item["rarity"]);
-            chip.AddToClassList("mt-16");
-            box.Add(chip);
-            box.Add(Text((string)item["title"], "display"));
+            // The heading: what it is on the left; on the right, Locate, which goes to its spot on the map.
+            var head = Div("row mt-16");
+            var words = Div("grow");
+            words.Add(Chip(kind, (string)item["rarity"]));
+            words.Add(Text((string)item["title"], "display"));
             var savings = (string)offer.At("savings");
-            if (savings != null) box.Add(Text(savings, "strong lead mt-8"));
+            if (savings != null) words.Add(Text(savings, "strong lead mt-8"));
+            head.Add(words);
+            if (SpotOf(item) is { } spot)
+            {
+                var locate = Div("focus-tile");
+                locate.Add(new Icon("pin", 30));
+                locate.Add(Text("Locate", "small"));
+                locate.AddManipulator(new Clickable(() =>
+                {
+                    Close();
+                    Locate(item, spot.lat, spot.lng);
+                }));
+                head.Add(locate);
+            }
+            box.Add(head);
             var worth = Words.Value((int?)item["valueNowCents"] ?? -1, (int?)offer.At("decayPercent") ?? 0, (int?)offer.At("decayDays") ?? 7);
             if (worth != null) box.Add(Text(worth, "muted mt-4"));
             var copyOf = CopyWords(item, true);
@@ -3558,26 +3694,117 @@ namespace Hololoco
                 box.Add(Text((int?)item["copy"] == 1 ? $"Copy {copyOf} · the first one collected" : $"Copy {copyOf} collected",
                     "strong mt-8"));
 
+            // Read across: Redeem the whole width (a coupon); View in AR, Close; Drop, Send to a friend.
             var actions = Div("stack mt-4");
+            void Row(params VisualElement[] buttons)
+            {
+                var row = Div("buttons tight");
+                foreach (var b in buttons)
+                    if (b != null) row.Add(b);
+                actions.Add(row);
+            }
+            var viewInAr = Action("View in AR", () => { Close(); ViewItemInAr(item); }, "secondary");
+            var close = Action("Close", Close);
             if (status == "held")
             {
-                if (kind == "offer") actions.Add(Action("Redeem", () => { Close(); _ = Redeem(item); }, "primary"));
-                actions.Add(Action("View in AR", () => { Close(); ViewItemInAr(item); }, "secondary"));
+                if (kind == "offer") Row(Action("Redeem", () => { Close(); _ = Redeem(item); }, "primary"));
+                Row(viewInAr, close);
                 if ((bool?)item["tradeable"] ?? true)
+                    Row(Action("Drop", () => { Close(); ChooseDrop(item); }, "secondary"),
+                        Action("Send to a friend", () => { Close(); _ = GiveToFriend(item); }, "secondary"));
+                else if (ShelfOf(item) == "offers")
                 {
-                    actions.Add(Action("Send to a friend", () => { Close(); _ = GiveToFriend(item); }, "secondary"));
-                    actions.Add(Action("Leave it here for anyone", () => { Close(); _ = LeaveHere(item, false); }, "secondary"));
-                    actions.Add(Action("Leave it here for my friends", () => { Close(); _ = LeaveHere(item, true); }, "secondary"));
+                    // It can't be given or dropped (the business's rule, or your own copy), so putting it
+                    // back is how its space comes free. Its pin stays, to pick it up again.
+                    box.Add(Text("This one can't be given or dropped.", "muted small mt-8"));
+                    Row(Action("Put it back", () =>
+                    {
+                        Close();
+                        Confirm($"Put {(string)item["title"]} back? It frees a space in your bag, and it stays on the map to pick up again.",
+                            () => _ = PutBack(item));
+                    }, "secondary"));
                 }
-                actions.Add(Action("Throw away", () => { Close(); Confirm($"Throw away {(string)item["title"]}?", () => _ = ThrowAway(item)); }, "danger"));
             }
             else
             {
-                box.Add(Text(status == "redeemed" ? "Redeemed." : "Left on the map. Go back to it to pick it up again.", "muted mt-12"));
-                actions.Add(Action("View in AR", () => { Close(); ViewItemInAr(item); }, "secondary"));
+                box.Add(Text(status == "redeemed" ? "Redeemed." : "Dropped on the map. Go back to it to pick it up again.", "muted mt-12"));
+                Row(viewInAr, close);
             }
-            actions.Add(Action("Close", Close, "link"));
             box.Add(actions);
+        }
+
+        /// <summary>Drop: for your friends only, or for anyone who comes by. Cancel goes back to the item.</summary>
+        void ChooseDrop(JToken item)
+        {
+            var box = Overlay("at-bottom");
+            var overlay = box.parent;
+            box.Add(Text($"Drop {(string)item["title"]} here", "display"));
+            box.Add(Text("It stays where you're standing. If nobody picks it up in 7 days, it comes back to your bag.", "muted mt-8"));
+            var buttons = Div("stack mt-8");
+            buttons.Add(Action("Drop for your friends", () =>
+            {
+                overlay.RemoveFromHierarchy();
+                _ = LeaveHere(item, true);
+            }, "secondary"));
+            buttons.Add(Action("Drop for everyone", () =>
+            {
+                overlay.RemoveFromHierarchy();
+                _ = LeaveHere(item, false);
+            }, "secondary"));
+            buttons.Add(Action("Cancel", () =>
+            {
+                overlay.RemoveFromHierarchy();
+                ShowItem(item);
+            }, "link"));
+            box.Add(buttons);
+        }
+
+        /// <summary>
+        /// Where an item belongs on the map: where it lies now if it was dropped, else the spot it
+        /// was picked up from. Awards have none.
+        /// </summary>
+        static (double lat, double lng)? SpotOf(JToken item)
+        {
+            if (item["onMap"] is JObject here && !Missing(here["lat"])) return ((double)here["lat"], (double)here["lng"]);
+            var placement = item["drop"].At("placement");
+            return placement is JObject && !Missing(placement["lat"]) ? ((double)placement["lat"], (double)placement["lng"]) : null;
+        }
+
+        /// <summary>
+        /// Locate, from the bag: back to the map, gliding to the item's spot, with its pin's card
+        /// (down, so the map shows). The pin is the one on the map (or the item itself, dropped
+        /// there); if it isn't loaded, a stand-in from the item's copy of it.
+        /// </summary>
+        void Locate(JToken item, double lat, double lng)
+        {
+            ClosePanel();
+            var itemId = (string)item["id"];
+            var dropId = (string)item["dropId"];
+            var pin = item["onMap"] is JObject
+                ? Everything().FirstOrDefault(d => d.ItemId == itemId)
+                : dropId == null ? null : Everything().FirstOrDefault(d => d.Id == dropId && !d.Loose);
+            if (pin == null && item["drop"] is JObject copy)
+            {
+                pin = DropInfo.From(copy);
+                pin.Id ??= itemId;
+                pin.Lat = lat;
+                pin.Lng = lng;
+                // It's in your bag: collected, and not a quest stop or set spot any more as far as this card knows.
+                pin.Captured = true;
+                pin.QuestName = null;
+                pin.Trail = null;
+                located = pin;
+                ApplyFilter();
+            }
+            if (pin == null)
+            {
+                CloseCard();
+                UpdateLookHeight();
+                Map.LookAt(lat, lng);
+                return;
+            }
+            SelectDrop(pin, true);
+            FocusOn(pin);
         }
 
         // ---------------------------------------------------------------- leave a message
@@ -3858,14 +4085,19 @@ namespace Hololoco
                     ["for_friends"] = forFriends,
                 });
                 ShowToast(forFriends
-                    ? "Left here for your friends. It comes back to you in 7 days if none of them picks it up."
-                    : "Left here for someone else. It comes back to you in 7 days if nobody picks it up.");
+                    ? "Dropped here for your friends. It comes back to you in 7 days if none of them picks it up."
+                    : "Dropped here for anyone. It comes back to you in 7 days if nobody picks it up.");
                 await RefreshBag();
             }
             catch (Exception e) { ShowToast(Words.For(e)); }
         }
 
-        async Task ThrowAway(JToken item)
+        /// <summary>
+        /// Out of the bag and back to where it came from (discard_item): a coupon goes back into
+        /// the business's stock, and its pin stays on the map, so it can be picked up again.
+        /// Only for what can't be given or dropped; the rest is dropped instead.
+        /// </summary>
+        async Task PutBack(JToken item)
         {
             try
             {

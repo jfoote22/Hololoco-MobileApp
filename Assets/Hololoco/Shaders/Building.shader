@@ -41,6 +41,7 @@ Shader "Hololoco/Building"
                 float side = 0.75 + 0.25 * abs(dot(n, normalize(float3(0.6, 0, 0.8))));
                 fixed4 colour = lerp(_Color * side, _Top, up);
                 UNITY_APPLY_FOG(i.fogCoord, colour);
+                colour.a = 1;
                 return colour;
             }
             ENDCG

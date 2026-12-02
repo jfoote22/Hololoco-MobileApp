@@ -540,7 +540,9 @@
     border-color: var(--card-line);
 }
 
-.tile-art { height: 112px; border-radius: var(--radius-thumb); align-items: center; justify-content: center; }
+.tile-art { height: 136px; border-radius: var(--radius-thumb); align-items: center; justify-content: center; }
+/* The item turning on its turntable, once its model is in (Preview.TileFor). */
+.tile-art-3d { -unity-background-scale-mode: scale-to-fit; }
 
 .tile-badge {
     position: absolute;
@@ -554,6 +556,10 @@
 
 /* Collectibles: a collection's heading, and an outline for each item not collected yet. */
 .collection-head { margin-top: 18px; }
+/* The parts of a bag tab (Objects, Collections, Messages), and a collection's heading that folds it. */
+.bag-section { margin-top: 24px; }
+.fold-head { min-height: 40px; }
+.fold-chevron { margin-left: 8px; color: var(--muted); }
 .tile-missing .tile-inner { background-color: rgba(0, 0, 0, 0); border-width: 2px; border-color: var(--line); }
 .tile-missing .tile-art { background-color: var(--common-soft); color: var(--muted); }
 
@@ -582,11 +588,12 @@
     -unity-text-align: middle-center;
 }
 
+/* The bag's item turning on its turntable; the picture is made the box's shape (Preview.Fit). */
 .preview {
-    height: 200px;
+    height: 400px;
     border-radius: var(--radius-thumb);
     background-color: var(--surface-2);
-    -unity-background-scale-mode: scale-to-fit;
+    -unity-background-scale-mode: stretch-to-fill;
 }
 
 /* ---- quests ------------------------------------------------------------------ */
