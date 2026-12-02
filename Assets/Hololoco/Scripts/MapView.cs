@@ -1,8 +1,8 @@
 // The home screen's map: a tilted Mapbox map of the streets around the player,
 // coloured by the skin, with 3D buildings, the player's avatar and a pulsing ring.
 // Drops are shown by the app as pins over the map (ScreenOf says where). One finger
-// orbits, two fingers pan and pinch (OneFingerPans swaps them: one finger pans, two
-// twist to turn, move up and down to tilt, and pinch). Quick flicks on the top of the
+// slides the map; two fingers twist to turn it, move up and down together to tilt it,
+// and pinch to zoom. Quick flicks on the top of the
 // app's card are passed to the app (Swiped, SwipedUp), which goes to the next pin and has
 // the camera glide to it (LookAt). Everything here is on the map layer, seen only by the
 // map camera.
@@ -82,6 +82,10 @@ namespace Hololoco
         float retryAt = float.MaxValue, retryDelay = 8f;
         readonly Dictionary<string, DropInfo> drops = new();
         LineRenderer route;
+        /// <summary>The route's points (lat, lng) and look, kept so it's drawn again when the origin moves.</summary>
+        IList<Vector2> routePoints;
+        bool routeDotted;
+        Material lineMaterial, dotsMaterial;
         (int, int) centreTile = (-1, -1);
 
         // Gestures
@@ -173,7 +177,7 @@ namespace Hololoco
             hasPlayer = false;
             gliding = false; // its spot was in the old coordinates
             SetPlayer(lat, lng, headingTarget);
-            SetRoute(null);
+            DrawRoute(); // its points again, from the new origin
         }
 
         /// <summary>The drops the app shows as pins.</summary>
@@ -193,6 +197,23 @@ namespace Hololoco
             if (!hasOrigin || Camera == null || !Camera.enabled) return false;
             screen = Camera.WorldToScreenPoint(World(drop.Lat, drop.Lng) + Vector3.up * 1.5f);
             return screen.z > 0;
+        }
+
+        /// <summary>
+        /// The spot on the ground at a screen point (pixels from the bottom left). False when the
+        /// map isn't ready or the point is at or above the horizon.
+        /// </summary>
+        public bool LatLngAt(Vector2 screen, out double lat, out double lng)
+        {
+            lat = lng = 0;
+            if (!hasOrigin || Camera == null) return false;
+            var ray = Camera.ScreenPointToRay(screen);
+            if (ray.direction.y > -0.01f) return false;
+            var world = ray.origin - ray.direction * (ray.origin.y / ray.direction.y);
+            var (mx, my) = MercatorOf(world);
+            lng = mx / EarthRadius * 180.0 / Math.PI;
+            lat = (2.0 * Math.Atan(Math.Exp(my / EarthRadius)) - Math.PI / 2.0) * 180.0 / Math.PI;
+            return true;
         }
 
         public void Recenter()
@@ -228,10 +249,17 @@ namespace Hololoco
             return eye - ray * (eye.y / ray.y);
         }
 
-        /// <summary>Draws a walking route (lat, lng pairs), or clears it.</summary>
-        public void SetRoute(IList<Vector2> latLngs)
+        /// <summary>Draws a route (lat, lng pairs), or clears it: dotted on foot, solid by car.</summary>
+        public void SetRoute(IList<Vector2> latLngs, bool dotted = false)
         {
-            if (latLngs == null || latLngs.Count < 2)
+            routePoints = latLngs != null && latLngs.Count >= 2 ? latLngs : null;
+            routeDotted = dotted;
+            DrawRoute();
+        }
+
+        void DrawRoute()
+        {
+            if (routePoints == null || !hasOrigin)
             {
                 if (route != null) route.positionCount = 0;
                 return;
@@ -241,16 +269,60 @@ namespace Hololoco
                 var go = new GameObject("route") { layer = Layer };
                 go.transform.SetParent(transform, false);
                 route = go.AddComponent<LineRenderer>();
-                route.sharedMaterial = glowMaterial; // coloured by the map look
-                route.textureMode = LineTextureMode.Stretch;
                 route.alignment = LineAlignment.View;
-                route.numCapVertices = 4;
                 route.numCornerVertices = 4;
                 route.startColor = route.endColor = Color.white;
             }
-            route.positionCount = latLngs.Count;
-            for (var i = 0; i < latLngs.Count; i++)
-                route.SetPosition(i, World(latLngs[i].x, latLngs[i].y) + Vector3.up * 1.5f);
+            // Both looks are copies of the glow, coloured by the map look, drawn over the buildings.
+            if (lineMaterial == null)
+            {
+                lineMaterial = new Material(glowMaterial) { mainTexture = Texture2D.whiteTexture };
+                lineMaterial.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+                // A row of dots: the texture is a dot then a gap, repeated along the line (Update
+                // keeps each repeat two line-widths long, so the dots stay round at any zoom).
+                dotsMaterial = new Material(lineMaterial) { mainTexture = DotTexture() };
+            }
+            ColourRoute();
+            route.sharedMaterial = routeDotted ? dotsMaterial : lineMaterial;
+            route.textureMode = routeDotted ? LineTextureMode.Tile : LineTextureMode.Stretch;
+            if (!routeDotted) route.textureScale = Vector2.one;
+            route.numCapVertices = routeDotted ? 0 : 4;
+            route.positionCount = routePoints.Count;
+            for (var i = 0; i < routePoints.Count; i++)
+                route.SetPosition(i, World(routePoints[i].x, routePoints[i].y) + Vector3.up * 1.5f);
+        }
+
+        void ColourRoute()
+        {
+            foreach (var m in new[] { lineMaterial, dotsMaterial })
+            {
+                if (m == null) continue;
+                m.SetColor("_Color", glowMaterial.GetColor("_Color"));
+                m.SetFloat("_DstBlend", glowMaterial.GetFloat("_DstBlend"));
+            }
+        }
+
+        static Texture2D dotTexture;
+
+        /// <summary>One round dot in the first half, nothing in the second: a walking route's repeat.</summary>
+        static Texture2D DotTexture()
+        {
+            if (dotTexture != null) return dotTexture;
+            const int w = 128, h = 64;
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat };
+            var pixels = new Color32[w * h];
+            for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var dx = x + 0.5f - 32f;
+                var dy = y + 0.5f - 32f;
+                var a = Mathf.Clamp01(30f - Mathf.Sqrt(dx * dx + dy * dy)); // radius 30, a soft pixel of edge
+                pixels[y * w + x] = new Color32(255, 255, 255, (byte)(a * 255));
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            dotTexture = texture;
+            return texture;
         }
 
         // ------------------------------------------------------------------ every frame
@@ -308,7 +380,11 @@ namespace Hololoco
                 colour.a = (1 - t) * (GameMap ? 0.8f : 0.7f);
                 rings[i].GetComponent<Renderer>().material.SetColor("_Color", colour);
             }
-            if (route != null) route.widthMultiplier = unit * 0.35f;
+            if (route != null)
+            {
+                route.widthMultiplier = unit * 0.35f;
+                if (routeDotted) route.textureScale = new Vector2(1f / (2f * route.widthMultiplier), 1f);
+            }
 
             var (mx, my) = MercatorOf(focus);
             var tile = TileOf(mx, my);
@@ -361,23 +437,17 @@ namespace Hololoco
 
             if (Input.touchCount == 1)
             {
-                // One finger orbits the camera around the player (or the point being looked at):
-                // sideways turns it, up and down tilts it. Swapped (Me > Settings), it slides the map.
+                // One finger slides the map.
                 if (t0.phase == TouchPhase.Moved && (moved || (t0.position - gestureStart).magnitude > 18f))
                 {
                     moved = true;
-                    if (OneFingerPans) Pan(t0.deltaPosition);
-                    else
-                    {
-                        Bearing += t0.deltaPosition.x * 0.25f;
-                        Tilt(t0.deltaPosition.y);
-                    }
+                    Pan(t0.deltaPosition);
                 }
             }
             else if (Input.touchCount == 2)
             {
-                // Two fingers pan across the ground and pinch to zoom. Swapped, they turn the map
-                // by twisting and tilt it by moving up and down together, and still pinch to zoom.
+                // Two fingers turn the map by twisting, tilt it by moving up and down together,
+                // and pinch to zoom.
                 moved = true;
                 var t1 = Input.GetTouch(1);
                 var before0 = t0.position - t0.deltaPosition;
@@ -386,11 +456,7 @@ namespace Hololoco
                 var spanBefore = (before0 - before1).magnitude;
                 if (spanBefore > 1f) Distance = Mathf.Clamp(Distance * spanBefore / Mathf.Max(span, 1f), 60f, 1200f);
                 var middle = (t0.deltaPosition + t1.deltaPosition) / 2f;
-                if (!OneFingerPans)
-                {
-                    if (middle.sqrMagnitude > 1f) Pan(middle);
-                }
-                else if (spanBefore > 20f)
+                if (spanBefore > 20f)
                 {
                     // The map turns with the fingers.
                     Bearing += Mathf.DeltaAngle(Angle(before1 - before0), Angle(t1.position - t0.position));
@@ -398,9 +464,6 @@ namespace Hololoco
                 }
             }
         }
-
-        /// <summary>Swaps the gestures: one finger slides the map, and two turn and tilt it.</summary>
-        public bool OneFingerPans;
 
         static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
 
@@ -610,6 +673,7 @@ namespace Hololoco
                     r.sharedMaterial.SetFloat("_DstBlend", glowMaterial.GetFloat("_DstBlend"));
                     r.sharedMaterial.SetColor("_Color", glowMaterial.GetColor("_Color")); // rings re-colour themselves each frame
                 }
+            ColourRoute();
             if (!changed) return;
             generation++;
             foreach (var g in ground.Values) if (g != null) Destroy(g);

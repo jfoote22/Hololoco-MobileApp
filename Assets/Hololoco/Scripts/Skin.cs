@@ -18,7 +18,7 @@ namespace Hololoco
         /// <summary>The dark Mapbox map (navigation-night) instead of the light one (streets).</summary>
         public bool DarkMap;
         public Color MapBackground, BuildingWall, BuildingTop, Accent;
-        public Color Common, Uncommon, Rare, Message, Object;
+        public Color Common, Uncommon, Rare, UltraRare, Legendary, Message, Object;
         /// <summary>Three colours for the Look picker: the page, the accent and the rare colour.</summary>
         public Color Page;
 
@@ -32,6 +32,7 @@ namespace Hololoco
             MapBackground = Hex("#e8ece9"), BuildingWall = Hex("#d6dde5"), BuildingTop = Hex("#ffffff"),
             Accent = Hex("#00788a"),
             Common = Hex("#8796a3"), Uncommon = Hex("#2fa36a"), Rare = Hex("#f2b13a"),
+            UltraRare = Hex("#8a5cf5"), Legendary = Hex("#ea5a2a"),
             Message = Hex("#00788a"), Object = Hex("#3d7bd9"),
         };
 
@@ -43,6 +44,7 @@ namespace Hololoco
             MapBackground = Hex("#0b1020"), BuildingWall = Hex("#1d2643"), BuildingTop = Hex("#2a3556"),
             Accent = Hex("#7fe3f2"),
             Common = Hex("#cdd5e4"), Uncommon = Hex("#86e3b0"), Rare = Hex("#f7a8f0"),
+            UltraRare = Hex("#b9a2ff"), Legendary = Hex("#ffb07a"),
             Message = Hex("#7fe3f2"), Object = Hex("#a8b8ff"),
         };
 
@@ -54,6 +56,7 @@ namespace Hololoco
             MapBackground = Hex("#080b10"), BuildingWall = Hex("#161f28"), BuildingTop = Hex("#233140"),
             Accent = Hex("#3fe0ff"),
             Common = Hex("#a9b8c4"), Uncommon = Hex("#4be38c"), Rare = Hex("#ff5cb8"),
+            UltraRare = Hex("#a77bff"), Legendary = Hex("#ff7a3d"),
             Message = Hex("#3fe0ff"), Object = Hex("#ffb547"),
         };
 
@@ -76,6 +79,8 @@ namespace Hololoco
 
         public Color RarityColour(string rarity) => rarity switch
         {
+            "legendary" => Legendary,
+            "ultra_rare" => UltraRare,
             "rare" => Rare,
             "uncommon" => Uncommon,
             _ => Common,

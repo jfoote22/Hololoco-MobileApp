@@ -69,7 +69,7 @@ namespace Hololoco
 
         public static Rarity RarityOf(DropInfo d) => d.Rarity switch
         {
-            "rare" => Rarity.Rare,
+            "rare" or "ultra_rare" or "legendary" => Rarity.Rare,
             "uncommon" => Rarity.Uncommon,
             _ => Rarity.Common,
         };

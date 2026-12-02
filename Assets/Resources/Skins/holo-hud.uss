@@ -33,6 +33,14 @@
     --rare-soft: #3a0b26;
     --rare-ink: #ff5cb8;
     --on-rare: #1a0410;
+    --ultra: #a77bff;
+    --ultra-soft: #1f1638;
+    --ultra-ink: #a77bff;
+    --on-ultra: #0d0620;
+    --legendary: #ff7a3d;
+    --legendary-soft: #331709;
+    --legendary-ink: #ff7a3d;
+    --on-legendary: #1a0a02;
 
     --radius-card: 8px;
     --radius-sheet: 12px;

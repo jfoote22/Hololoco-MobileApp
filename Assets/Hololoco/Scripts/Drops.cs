@@ -13,7 +13,17 @@ namespace Hololoco
         public double Lat, Lng;
         public float Height, Size, Turn, Distance;
         public bool Captured, Mine;
+        /// <summary>Yours, and a stop in a quest someone else made: picking it up there counts (no XP for it).</summary>
+        public bool OwnStop;
         public string Savings, Terms, Rarity;
+        /// <summary>Who sees it: everyone, link (only with its link) or friends (its maker's friends).</summary>
+        public string Audience = "everyone";
+        /// <summary>A friend's drop, or an item a friend left on the map.</summary>
+        public bool Friend;
+        /// <summary>An item left on the map for its leaver's friends only.</summary>
+        public bool ForFriends;
+        /// <summary>Yours, for your friends only: a friends-only drop, or an item you left for them.</summary>
+        public bool ForMyFriends => Mine && (Audience == "friends" || ForFriends);
         public int Remaining;
         /// <summary>What the offer is worth now in cents, by the database's clock, or -1 for no value.</summary>
         public int ValueNowCents = -1;
@@ -25,6 +35,12 @@ namespace Hololoco
         public JToken Json;
         /// <summary>A real event or giveaway around town that Hololoco found and staff approved. Null for anything else.</summary>
         public FoundInfo Found;
+        /// <summary>An object that's an item in someone's collection. Null for anything else.</summary>
+        public CollectibleInfo Collectible;
+        /// <summary>A stop on someone's trail. Null for anything else.</summary>
+        public TrailInfo Trail;
+        /// <summary>From app_nearby's far list: on the map from beyond sight (a trail's start or next stop, or a collectible shown from afar).</summary>
+        public bool Far;
         /// <summary>For an item someone left on the map (app_nearby's items): its inventory id. Null for a drop.</summary>
         public string ItemId;
         public bool Loose => ItemId != null;
@@ -51,6 +67,11 @@ namespace Hololoco
             d.Captured = false;
             d.QuestName = null;
             d.EventStop = false;
+            d.Trail = null;
+            d.Far = false;
+            d.Friend = (bool?)j["friend"] ?? false;
+            d.ForFriends = (bool?)j["forFriends"] ?? false;
+            d.Audience = "everyone";
             return d;
         }
 
@@ -80,6 +101,7 @@ namespace Hololoco
                 Distance = (float?)j["distance"] ?? 0,
                 Captured = (bool?)j["captured"] ?? false,
                 Mine = (bool?)j["mine"] ?? false,
+                OwnStop = (bool?)j["ownStop"] ?? false,
                 Savings = offer != null && offer.Type == JTokenType.Object ? (string)offer["savings"] : null,
                 Terms = offer != null && offer.Type == JTokenType.Object ? (string)offer["terms"] : null,
                 Rarity = offer != null && offer.Type == JTokenType.Object ? (string)offer["rarity"] : null,
@@ -91,7 +113,19 @@ namespace Hololoco
                 QuestStage = quest != null && quest.Type == JTokenType.Object ? (int?)quest["position"] ?? 0 : 0,
                 QuestStages = quest != null && quest.Type == JTokenType.Object ? (int?)quest["stageCount"] ?? 0 : 0,
                 EventStop = j["events"] is JArray events && events.Count > 0,
-            };
+                Collectible = CollectibleInfo.From(j["collectible"]),
+                Trail = TrailInfo.From(j["trail"]),
+                Far = (bool?)j["far"] ?? false,
+                Audience = (string)j["audience"] ?? "everyone",
+                Friend = (bool?)j["friend"] ?? false,
+                // A collectible has a rarity too: its pin, card and look show it.
+            }.WithCollectibleRarity();
+        }
+
+        DropInfo WithCollectibleRarity()
+        {
+            if (Collectible != null && Rarity == null) Rarity = Collectible.Rarity;
+            return this;
         }
 
         /// <summary>The GLB to show: a ready-made object from the website, or the uploaded model.</summary>
@@ -130,14 +164,93 @@ namespace Hololoco
         public static JToken At(this JToken token, string key) => token is JObject o ? o[key] : null;
     }
 
+    /// <summary>An item in a collection: drop_to_json's collectible.</summary>
+    public class CollectibleInfo
+    {
+        public string CollectionId, Collection, Style, Rarity;
+        public int Position, Count, Copies, Remaining;
+        /// <summary>On the map from afar; otherwise hidden until the player is in range.</summary>
+        public bool OnMap;
+
+        public static CollectibleInfo From(JToken j) => j is JObject o
+            ? new CollectibleInfo
+            {
+                CollectionId = (string)o["collectionId"], Collection = (string)o["collection"] ?? "A collection",
+                Style = (string)o["style"], Rarity = (string)o["rarity"] ?? "common",
+                Position = (int?)o["position"] ?? 1, Count = (int?)o["count"] ?? 1,
+                Copies = (int?)o["copies"] ?? 0, Remaining = (int?)o["remaining"] ?? 0,
+                OnMap = (bool?)o["onMap"] ?? false,
+            }
+            : null;
+    }
+
+    /// <summary>A stop on a trail: drop_to_json's trail.</summary>
+    public class TrailInfo
+    {
+        public string TrailId, Trail;
+        /// <summary>trail: a scavenger hunt, each stop shown once the one before is captured. tour: every stop shown, any order.</summary>
+        public string Kind;
+        public int Position, Count;
+        public bool Tour => Kind == "tour";
+
+        public static TrailInfo From(JToken j) => j is JObject o
+            ? new TrailInfo
+            {
+                TrailId = (string)o["trailId"], Trail = (string)o["trail"] ?? "A trail", Kind = (string)o["kind"] ?? "trail",
+                Position = (int?)o["position"] ?? 1, Count = (int?)o["count"] ?? 1,
+            }
+            : null;
+    }
+
     public static class Words
     {
-        public static string Distance(float metres) =>
-            metres < 1000 ? $"{Mathf.RoundToInt(metres)} m" : $"{metres / 1000f:0.0} km";
+        /// <summary>"Ultra rare", "Legendary", "Common"…</summary>
+        public static string Rarity(string rarity) => rarity switch
+        {
+            "ultra_rare" => "Ultra rare",
+            null => "Common",
+            _ => Capital(rarity),
+        };
+
+        /// <summary>"3 of 10 in Downtown Critters · 12 of 25 copies left".</summary>
+        public static string Collectible(CollectibleInfo c) =>
+            $"{c.Position} of {c.Count} in {c.Collection} · " +
+            (c.Remaining <= 0 ? "every copy collected" : $"{c.Remaining} of {c.Copies} {(c.Copies == 1 ? "copy" : "copies")} left");
+
+        /// <summary>"Start of Murals downtown · 8 stops", "Stop 3 of 8 on Murals downtown".</summary>
+        public static string Trail(TrailInfo t) =>
+            t.Tour ? t.Count == 1 ? $"Community spot: {t.Trail}" : $"Part of {t.Trail} · {t.Count} spots, any order"
+            : t.Position == 1 ? $"Start of the hunt {t.Trail} · {t.Count} stops"
+            : $"Stop {t.Position} of {t.Count} of the hunt {t.Trail}";
+
+        /// <summary>US units: feet up close ("350 ft"), then miles ("9.2 mi").</summary>
+        public static string Distance(float metres)
+        {
+            var feet = metres * 3.28084f;
+            if (feet < 1000f) return $"{Mathf.Max(10, Mathf.RoundToInt(feet / 10f) * 10)} ft";
+            var miles = metres / 1609.344f;
+            return miles < 100f ? $"{miles:0.0} mi" : $"{miles:0} mi";
+        }
+
+        /// <summary>"18 min", or "3h 6m" from an hour on.</summary>
+        public static string Duration(float minutes)
+        {
+            var m = Mathf.Max(1, Mathf.RoundToInt(minutes));
+            return m < 60 ? $"{m} min" : m % 60 == 0 ? $"{m / 60}h" : $"{m / 60}h {m % 60}m";
+        }
+
+        /// <summary>
+        /// How long it takes, as the crow flies: on foot at 80 m a minute, and by car at about
+        /// 30 mph once it's over a mile ("18 min drive · 3h 6m walk").
+        /// </summary>
+        public static string Travel(float metres) => metres < 1609f
+            ? $"{Duration(metres / 80f)} walk"
+            : $"{Duration(metres / 805f)} drive · {Duration(metres / 80f)} walk";
 
         public static string Kind(DropInfo d) => d.Type switch
         {
-            "offer" => d.Rarity == null ? "Offer" : $"{Capital(d.Rarity)} offer",
+            "offer" => d.Rarity == null ? "Offer" : $"{Rarity(d.Rarity)} offer",
+            _ when d.Collectible != null => $"{Rarity(d.Collectible.Rarity)} collectible",
             "message" => "Message",
             _ => "Object",
         };
@@ -178,7 +291,7 @@ namespace Hololoco
 
         static string Day(DateTime d) => d.ToString("ddd, MMM d", System.Globalization.CultureInfo.InvariantCulture);
 
-        static string Clock(DateTime d) =>
+        public static string Clock(DateTime d) =>
             d.ToString(d.Minute == 0 ? "h tt" : "h:mm tt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
 
         /// <summary>"Sat, Nov 21 · 7 pm", "Fri, Nov 20 – Sun, Dec 20", "Sat, Nov 21 · all day". Keep in step with whenText on the website.</summary>
@@ -215,8 +328,9 @@ namespace Hololoco
                 "quest_locked" => "Finish the quest's earlier stages first.",
                 "not_available" => "That isn't here right now.",
                 "own_drop" => "That's one of yours.",
-                "own_offer" => "Your offers stay on the map. Pause or change them on hololoco.com.",
-                "drop_in_use" => "It's a stop in a quest or event, so it stays on the map.",
+                "own_offer" => "That's your own offer: it can't be taken off the map or redeemed here. Change it on hololoco.com.",
+                "quest_finished" => "You've finished that one already.",
+                "drop_in_use" => "It's a stop in a quest, event or trail, so it stays on the map.",
                 "sold_out" => "That offer has run out.",
                 "already_captured" => "You've already captured that one.",
                 "not_tradeable" => "The business doesn't allow trading this one.",
@@ -229,6 +343,41 @@ namespace Hololoco
                 "bad_location" => "Your location isn't available.",
                 "bag_full" => "Your bag is full. Redeem, leave or throw something away to make room.",
                 "their_bag_full" => "Their bag is full, so the trade can't happen yet.",
+                "all_collected" => "Every copy has been collected. That one's gone for good.",
+                "events_full" => "Your events are full. Throw away ones that are over to make room.",
+                "their_events_full" => "Their events are full, so the trade can't happen yet.",
+                "player_not_found" => "There's nobody with that trading name.",
+                "own_handle" => "That's your own trading name.",
+                "player_blocked" => "You've blocked them. Unblock them in Friends first.",
+                "already_friends" => "You're friends already.",
+                "limit_requests" => "You have 50 friend requests waiting. Wait for some answers first.",
+                "request_not_found" => "That request isn't there anymore.",
+                "not_friends" => "You can only send notes to friends.",
+                "empty_note" => "Write something, or attach an item.",
+                "note_too_long" => "Keep a note to 500 characters.",
+                "note_links" => "Notes can't have links in them.",
+                "limit_notes" => "That's 200 notes today. You can send more tomorrow.",
+                "note_not_found" => "That note isn't there anymore.",
+                "event_add_instead" => "Events go on your Events list now. Tap Add to my events.",
+                "quest_title" => "Give the quest a name of up to 60 characters.",
+                "quest_stop_count" => "A quest has 3 to 6 stops.",
+                "quest_stop_twice" => "Each coupon can be in the quest once.",
+                "quest_stop_not_open" => "One of those coupons isn't open for quests anymore. Pick another.",
+                "quest_same_business" => "Each stop has to be a different business.",
+                "quest_last_not_rare" => "End with a rare coupon: that's the prize.",
+                "quest_stops_too_far" => "Keep each stop within 3 miles of the one before.",
+                "limit_player_quests" => "You have 20 quests. Delete one to make another.",
+                "quest_not_found" => "That quest isn't there anymore.",
+                "not_an_event" => "That isn't an event.",
+                "limit_events" => "Your Events list is full (200). Take some off first.",
+                "limit_trails" => "You've made as many hunts and community sets as your plan allows. See plans on hololoco.com.",
+                "limit_trail_stops" => "That's as many stops as your plan allows for one.",
+                "trail_title" => "Give it a name of up to 60 characters.",
+                "trail_description" => "Keep the description to 400 characters.",
+                "award_title" => "Keep the award's name to 60 characters.",
+                "trail_not_found" => "That isn't there anymore.",
+                "stop_in_other_trail" => "That's already a stop somewhere else.",
+                "bad_stops" => "Those stops didn't add up. Try again.",
                 _ => "Something went wrong. Try again.",
             };
         }

@@ -8,6 +8,8 @@ Shader "Hololoco/Glow"
         _Color ("Colour", Color) = (0.25, 0.9, 1, 1)
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Source blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Destination blend", Float) = 1
+        // Routes draw over the buildings (Always), so a building never hides part of the way.
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("Depth test", Float) = 4
     }
     SubShader
     {
@@ -16,6 +18,7 @@ Shader "Hololoco/Glow"
         {
             Blend [_SrcBlend] [_DstBlend]
             ZWrite Off
+            ZTest [_ZTest]
             Cull Off
             CGPROGRAM
             #pragma vertex vert

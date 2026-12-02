@@ -104,6 +104,22 @@ namespace Hololoco
             }
         }
 
+        /// <summary>
+        /// For Scan, a pin that's out of reach: only its beam shows (no model, ring or
+        /// sparkles), and anywhere on the beam can be tapped. Call after Setup.
+        /// </summary>
+        public void AsBeam()
+        {
+            if (Ring != null) Ring.enabled = false;
+            foreach (var sparkles in Sparkles)
+                if (sparkles != null) sparkles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (Beam != null) Beam.gameObject.SetActive(true);
+            var height = Beam != null ? Mathf.Max(Beam.bounds.max.y - transform.position.y, 2f) : 3f;
+            var box = gameObject.AddComponent<BoxCollider>();
+            box.center = new Vector3(0f, height / 2f, 0f);
+            box.size = new Vector3(2f, height, 2f);
+        }
+
         /// <summary>How big the drop's model is drawn, in metres.</summary>
         public float SizeFor(DropInfo drop) => UseDropSize
             ? Mathf.Clamp(drop.Size * DropSizeFactor, DropSizeRange.x, DropSizeRange.y)

@@ -22,6 +22,7 @@ namespace Hololoco
         public static Color ColourFor(DropInfo drop) => drop.Type switch
         {
             "offer" => Skin.Current.RarityColour(drop.Rarity),
+            _ when drop.Collectible != null => Skin.Current.RarityColour(drop.Collectible.Rarity),
             "message" => Skin.Current.Message,
             _ => Skin.Current.Object,
         };
@@ -33,7 +34,7 @@ namespace Hololoco
 
         static string PatternFor(DropInfo drop) => drop.Rarity switch
         {
-            "rare" => "Art/dissolve_rare",
+            "rare" or "ultra_rare" or "legendary" => "Art/dissolve_rare",
             "uncommon" => "Art/dissolve_uncommon",
             _ => "Art/dissolve_common",
         };

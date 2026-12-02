@@ -206,6 +206,10 @@
 .pin-uncommon .pin-tail { background-color: var(--uncommon); }
 .pin-rare .pin-disc { background-color: var(--rare); border-color: var(--pin-bg); color: var(--on-rare); }
 .pin-rare .pin-tail { background-color: var(--rare); }
+.pin-ultra_rare .pin-disc { background-color: var(--ultra); border-color: var(--pin-bg); color: var(--on-ultra); }
+.pin-ultra_rare .pin-tail { background-color: var(--ultra); }
+.pin-legendary .pin-disc { background-color: var(--legendary); border-color: var(--pin-bg); color: var(--on-legendary); }
+.pin-legendary .pin-tail { background-color: var(--legendary); }
 
 .pin.mine { opacity: 0.55; }
 .pin.selected { scale: 1.18 1.18; }
@@ -258,6 +262,8 @@
 .thumb-common { background-color: var(--common-soft); color: var(--common); }
 .thumb-uncommon { background-color: var(--uncommon-soft); color: var(--uncommon); }
 .thumb-rare { background-color: var(--rare-soft); color: var(--rare); }
+.thumb-ultra_rare { background-color: var(--ultra-soft); color: var(--ultra); }
+.thumb-legendary { background-color: var(--legendary-soft); color: var(--legendary); }
 .thumb-plain { background-color: var(--accent-soft); color: var(--accent); }
 
 .chip {
@@ -271,6 +277,8 @@
 .chip-common { background-color: var(--common-soft); color: var(--common-ink); }
 .chip-uncommon { background-color: var(--uncommon-soft); color: var(--uncommon-ink); }
 .chip-rare { background-color: var(--rare-soft); color: var(--rare-ink); }
+.chip-ultra_rare { background-color: var(--ultra-soft); color: var(--ultra-ink); }
+.chip-legendary { background-color: var(--legendary-soft); color: var(--legendary-ink); }
 .chip-plain { background-color: var(--accent-soft); color: var(--accent); }
 .chip-warm { background-color: var(--warm-soft); color: var(--warm); }
 
@@ -350,18 +358,36 @@
 }
 
 .handle { align-self: center; width: 40px; height: 5px; border-radius: 3px; background-color: var(--track); margin-bottom: 14px; }
-.pin-count-line { margin-top: -6px; margin-bottom: 10px; }
+/* The card's top line: "‹ 4 of 5 · swipe for the next ›" in a pill, centred, the X beside it. */
+.pin-count-line { height: 32px; margin-top: -6px; margin-bottom: 10px; flex-direction: row; justify-content: center; align-items: center; }
+.pin-count-pill { flex-direction: row; align-items: center; height: 32px; padding: 0 2px; border-radius: 16px; background-color: var(--surface-2); }
+.pin-count-pill > .text { margin: 0 2px; }
+.pill-arrow { width: 30px; height: 30px; align-items: center; justify-content: center; color: var(--muted); }
+
+/* Focus, beside a pin's name: the map glides to the pin. */
+.focus-tile {
+    width: 76px;
+    height: 84px;
+    margin-left: 10px;
+    border-radius: var(--radius-thumb);
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.focus-tile > .text { margin-top: 4px; color: var(--accent); }
 
 .close-x {
     position: absolute;
     right: 14px;
-    top: 14px;
-    width: 40px;
-    height: 40px;
+    top: 22px;
+    width: 34px;
+    height: 34px;
     margin: 0;
     padding: 0;
     border-width: 0;
-    border-radius: 20px;
+    border-radius: 17px;
     background-color: var(--surface-2);
     color: var(--ink);
     align-items: center;
@@ -369,6 +395,7 @@
 }
 
 .head-text { margin-left: 14px; flex-grow: 1; flex-shrink: 1; margin-right: 44px; }
+.head-text.beside-focus { margin-right: 0; }
 
 .stats { flex-direction: row; margin-top: 16px; margin-right: -8px; }
 
@@ -398,6 +425,10 @@
 .notice-warm > .text { color: var(--warm); }
 .notice-accent { background-color: var(--accent-soft); color: var(--accent); }
 .notice-accent > .text { color: var(--ink); }
+/* An event's date box: how far, and how long to get there, on its right. */
+.notice > .notice-side { margin-left: auto; padding-left: 12px; align-items: flex-end; flex-shrink: 0; }
+.notice-side > .text { -unity-text-align: middle-right; color: var(--ink); font-size: 14px; }
+.notice-side > .travel { margin-top: 2px; font-size: 12px; color: var(--accent); }
 .notice-rare { background-color: var(--rare-soft); color: var(--rare); }
 .notice-rare > .text { color: var(--rare-ink); }
 
@@ -493,6 +524,9 @@
 }
 
 .segment, .look-chip { -unity-text-align: middle-center; }
+/* The bag's tabs: a row that scrolls sideways when they don't all fit. */
+.bag-tabs { margin-top: 16px; flex-shrink: 0; }
+.bag-tabs .segment { flex-shrink: 0; }
 .segment.selected { background-color: var(--ink); border-color: var(--ink); color: var(--bg); }
 
 .grid { flex-direction: row; flex-wrap: wrap; margin-top: 14px; margin-right: -12px; }
@@ -515,6 +549,23 @@
     padding: 2px 8px 3px 8px;
     border-radius: var(--radius-chip);
     background-color: var(--surface);
+    font-size: 12px;
+}
+
+/* Collectibles: a collection's heading, and an outline for each item not collected yet. */
+.collection-head { margin-top: 18px; }
+.tile-missing .tile-inner { background-color: rgba(0, 0, 0, 0); border-width: 2px; border-color: var(--line); }
+.tile-missing .tile-art { background-color: var(--common-soft); color: var(--muted); }
+
+/* A copy's number, #1 for the first one collected. */
+.tile-copy {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    padding: 2px 8px 3px 8px;
+    border-radius: var(--radius-chip);
+    background-color: var(--surface);
+    color: var(--accent);
     font-size: 12px;
 }
 
@@ -682,6 +733,10 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
     border-color: var(--card-line);
 }
 
+/* Scan: everything at the picked pin, in the AR card. The one showing is in the accent. */
+.scan-list { max-height: 190px; margin-top: 2px; }
+.scan-row-on .lead { color: var(--accent); }
+
 /* ---- dialogs ------------------------------------------------------------------- */
 
 .overlay {
@@ -720,7 +775,7 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
 .pin-event .pin-disc { border-color: var(--warm); }
 
 
-/* Under Events: distance and kind of event. Status and alerts move down to make room. */
+/* The second row (Events, Quests, Tours, Trails), and under Events a third: distance and kind of event. */
 .subfilters { top: 142px; }
 .with-subfilters .status, .with-subfilters .banner { top: 194px; }
 
@@ -754,3 +809,110 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
 }
 .spot-row > .icon { color: var(--muted); flex-shrink: 0; }
 .back-link { align-self: flex-start; margin: -6px 0 6px -8px; }
+
+/* The Me tab's count: friend requests waiting and notes unread. */
+.nav-badge {
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    margin-left: 8px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background-color: var(--accent);
+    color: var(--on-accent);
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+.count-badge {
+    min-width: 24px;
+    height: 24px;
+    margin-right: 8px;
+    padding: 0 7px;
+    border-radius: 12px;
+    background-color: var(--accent);
+    color: var(--on-accent);
+    font-size: 13px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+/* A small button inside a row: Accept, Decline, Cancel, Unblock. */
+.action.small-action { min-height: 38px; padding: 0 14px; margin-left: 8px; font-size: 14px; }
+.action.small-action.off { opacity: 0.3; }
+
+/* Picking a stop's spot: a pin fixed over the map, and the buttons along the bottom. */
+.placer { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.placer-pin { position: absolute; left: 0; top: 0; color: var(--accent); }
+.placer-sheet { padding-bottom: 30px; }
+.action.small-link { min-height: 32px; align-self: flex-start; padding: 0; margin-top: 2px; font-size: 13px; }
+
+/* Notes between friends: yours on the right, theirs on the left. */
+.note {
+    max-width: 85%;
+    margin-top: 10px;
+    padding: 10px 14px;
+    align-self: flex-start;
+    border-radius: var(--radius-card);
+    background-color: var(--surface);
+    border-width: 1px;
+    border-color: var(--card-line);
+}
+.note-mine { align-self: flex-end; background-color: var(--nav-pill); border-color: var(--accent); }
+.note-text { white-space: normal; color: var(--ink); }
+.pick-list { max-height: 360px; margin-top: 8px; }
+
+/* Two buttons side by side under a card's main one: View in AR and Focus, Walk there and Focus. */
+.buttons.tight { margin-top: 10px; }
+
+/* Directions: the next turn where the filters are, the trip where the nearby cards are. */
+.route-turn {
+    position: absolute;
+    top: 94px;
+    left: 16px;
+    right: 76px;
+    flex-direction: row;
+    align-items: center;
+    padding: 12px 16px;
+    border-radius: var(--radius-card);
+    background-color: var(--accent);
+    color: var(--on-accent);
+}
+.route-turn-text { margin-left: 14px; flex-grow: 1; flex-shrink: 1; }
+.route-turn-text > .text { color: var(--on-accent); }
+.route-bar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: var(--nav-clear);
+    padding: 14px 16px 6px 16px;
+    border-radius: var(--radius-card);
+    background-color: var(--surface);
+    border-width: 1px;
+    border-color: var(--card-line);
+}
+.route-bar > .close-x { top: 16px; right: 14px; }
+.route-modes { flex-direction: row; margin-right: 44px; }
+.route-mode {
+    flex-direction: row;
+    align-items: center;
+    height: 40px;
+    padding: 0 14px;
+    margin-right: 8px;
+    border-radius: 20px;
+    background-color: var(--surface-2);
+    color: var(--ink);
+}
+.route-mode > .text { margin-left: 6px; font-size: 14px; -unity-font-style: bold; }
+.route-mode.selected { background-color: var(--accent); color: var(--on-accent); }
+.route-mode.selected > .text { color: var(--on-accent); }
+.route-links { margin-left: -8px; margin-top: 2px; }
+.routing .status, .routing .banner { top: 200px; }
+.routing .toast { top: 210px; }
+
+/* Events: rows with what, when and where, and a sheet with everything. */
+.event-row { align-items: flex-start; }
+.count-badge.event-mark { min-width: 0; padding: 0 9px; font-size: 12px; margin-top: 2px; }
+.event-sheet { max-height: 620px; }

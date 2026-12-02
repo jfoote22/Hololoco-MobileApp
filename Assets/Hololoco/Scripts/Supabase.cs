@@ -78,6 +78,10 @@ namespace Hololoco
         public static Task UpdateProfile(JObject changes) =>
             Send("PATCH", "/rest/v1/profiles?id=eq." + UserId, changes, true);
 
+        /// <summary>Deletes one of the player's own drops. Row-level security allows only their own.</summary>
+        public static Task DeleteDrop(string id) =>
+            Send("DELETE", "/rest/v1/drops?id=eq." + Uri.EscapeDataString(id), null, true);
+
         /// <summary>Calls a database function (POST /rest/v1/rpc/name) as the signed-in player, or as a visitor.</summary>
         public static Task<JToken> Rpc(string name, JObject args = null) =>
             Send("POST", "/rest/v1/rpc/" + name, args ?? new JObject(), true);
