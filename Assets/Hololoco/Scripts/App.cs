@@ -976,6 +976,8 @@ namespace Hololoco
         // with one thing (sheetIsDrop): down shows its heading, up its whole card.
         string sheetSpot;
         bool sheetDown, sheetDragging, sheetIsDrop;
+        /// <summary>Dragged down from down: the card slides off the screen, then closes.</summary>
+        bool sheetClosing;
         float sheetOffset, sheetDownOffset, sheetDragFrom, sheetDragStart, sheetSpeed, sheetMovedAt = -999f;
         ScrollView sheetList;
         VisualElement sheetFirstRow;
@@ -1123,6 +1125,7 @@ namespace Hololoco
             sheetSpot = null;
             sheetIsDrop = false;
             sheetDragging = false;
+            sheetClosing = false;
             backTo = null;
             backDragging = false;
             backOffset = 0f;
@@ -1212,13 +1215,19 @@ namespace Hololoco
                     var up = (touch.position.y - sheetDragFrom) * root.worldBound.height / Screen.height;
                     if (Mathf.Abs(up) > 10f) sheetMovedAt = Time.time; // a drag, not a tap
                     var before = sheetOffset;
-                    sheetOffset = Mathf.Clamp(sheetDragStart - up, 0f, sheetDownOffset);
+                    // Past down it keeps following the finger, toward closing.
+                    sheetOffset = Mathf.Clamp(sheetDragStart - up, 0f, height);
                     if (Time.deltaTime > 0f) sheetSpeed = Mathf.Lerp(sheetSpeed, (before - sheetOffset) / Time.deltaTime, 0.5f);
                     if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled || Input.touchCount > 1)
                     {
                         sheetDragging = false;
-                        // A flick goes its way; otherwise it settles wherever it's nearer.
-                        if (Mathf.Abs(up) > 10f)
+                        // From down, another drag down (far enough, or a flick) closes the card, as the X
+                        // does. Otherwise a flick goes its way, or it settles wherever it's nearer.
+                        var wasDown = sheetDragStart >= sheetDownOffset - 1f;
+                        var past = sheetOffset - sheetDownOffset;
+                        if (Mathf.Abs(up) > 10f && wasDown && (past > Mathf.Min(60f, (height - sheetDownOffset) * 0.35f) || (past > 10f && sheetSpeed < -500f)))
+                            sheetClosing = true;
+                        else if (Mathf.Abs(up) > 10f)
                             SetSheetDown(sheetSpeed > 500f ? false : sheetSpeed < -500f || sheetOffset > sheetDownOffset * 0.5f);
                     }
                 }
@@ -1227,8 +1236,14 @@ namespace Hololoco
 
             if (!sheetDragging)
             {
-                var target = sheetDown ? sheetDownOffset : 0f;
+                var target = sheetClosing ? height + 20f : sheetDown ? sheetDownOffset : 0f;
                 sheetOffset = Mathf.Abs(sheetOffset - target) < 0.5f ? target : Mathf.Lerp(sheetOffset, target, 1f - Mathf.Exp(-Time.deltaTime / 0.07f));
+                if (sheetClosing && sheetOffset >= height)
+                {
+                    // Off the screen: closed, back to the map.
+                    CloseCard();
+                    return;
+                }
             }
             card.style.translate = new Translate(0, sheetOffset);
         }
