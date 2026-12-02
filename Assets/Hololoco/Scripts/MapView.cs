@@ -29,7 +29,19 @@ namespace Hololoco
         public bool GameMap { get; private set; }
         Color ringColour = new(0f, 0.47f, 0.54f);
         Gem avatarGem;
-        string Style => GameMap ? DarkStyle : LightStyle;
+        string Style => Config.MapStyle(GameMap, ShowBusinessNames, ShowStreetNames) ?? (GameMap ? DarkStyle : LightStyle);
+
+        /// <summary>Business and street names on the map (switches in Me); off, a label-free style.</summary>
+        public bool ShowBusinessNames { get; private set; } = true;
+        public bool ShowStreetNames { get; private set; } = true;
+
+        public void SetNames(bool businessNames, bool streetNames)
+        {
+            if (businessNames == ShowBusinessNames && streetNames == ShowStreetNames) return;
+            ShowBusinessNames = businessNames;
+            ShowStreetNames = streetNames;
+            ReloadGround();
+        }
 
         public Camera Camera;
         public bool ShowBuildings = true;
@@ -674,7 +686,12 @@ namespace Hololoco
                     r.sharedMaterial.SetColor("_Color", glowMaterial.GetColor("_Color")); // rings re-colour themselves each frame
                 }
             ColourRoute();
-            if (!changed) return;
+            if (changed) ReloadGround();
+        }
+
+        /// <summary>The ground in another style: its tiles go, and the ones in view download again.</summary>
+        void ReloadGround()
+        {
             generation++;
             foreach (var g in ground.Values) if (g != null) Destroy(g);
             ground.Clear();

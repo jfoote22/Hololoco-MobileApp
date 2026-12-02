@@ -26,6 +26,18 @@ namespace Hololoco
         public string publishableKey;
         public string siteUrl;
         public string mapboxToken;
+        public MapStylesJson mapStyles;
+    }
+
+    /// <summary>
+    /// The map's label-free styles (copies of Mapbox's Streets and Navigation Night made in
+    /// Hololoco's Mapbox account on 2026-12-02), for the switches in Me that hide business names,
+    /// street names, or both. They're in the config, out of git, as their names hold the account's.
+    /// </summary>
+    [System.Serializable]
+    class MapStylesJson
+    {
+        public string lightNoBusiness, lightNoStreets, lightNoLabels, darkNoBusiness, darkNoStreets, darkNoLabels;
     }
 
     /// <summary>Resources/hololoco-config.json: the project's address and its public (publishable) key.</summary>
@@ -41,6 +53,20 @@ namespace Hololoco
         public static string SiteUrl => Loaded.siteUrl.TrimEnd('/');
         /// <summary>Mapbox's public (pk.) token, for map tiles, buildings and walking directions.</summary>
         public static string MapboxToken => Loaded.mapboxToken;
+
+        /// <summary>
+        /// The map style without business names, street names, or either, for the light or dark
+        /// look; null with both shown, or when this build has no such styles (Mapbox's own then).
+        /// </summary>
+        public static string MapStyle(bool dark, bool businessNames, bool streetNames)
+        {
+            var s = Loaded.mapStyles;
+            if (s == null || (businessNames && streetNames)) return null;
+            var style = dark
+                ? businessNames ? s.darkNoStreets : streetNames ? s.darkNoBusiness : s.darkNoLabels
+                : businessNames ? s.lightNoStreets : streetNames ? s.lightNoBusiness : s.lightNoLabels;
+            return string.IsNullOrEmpty(style) ? null : style;
+        }
     }
 
     public static class Supabase

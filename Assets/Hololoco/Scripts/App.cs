@@ -149,6 +149,7 @@ namespace Hololoco
             Map.Swiped = SwipeToPin;
             Map.SwipedUp = ExpandSpot;
             Map.SetBuildings(PlayerPrefs.GetInt("hl.buildings", 1) == 1);
+            Map.SetNames(PlayerPrefs.GetInt("hl.businessNames", 1) == 1, PlayerPrefs.GetInt("hl.streetNames", 1) == 1);
             showStrip = PlayerPrefs.GetInt("hl.strip", 1) == 1;
             SetMode(Mode.Map);
             if (!Supabase.SignedIn) ShowSignIn();
@@ -3999,6 +4000,9 @@ namespace Hololoco
             P(Text("Settings", "strong section-title"));
             P(Toggle("Tell me when I'm near a drop", "hl.alerts", null));
             P(Toggle("3D buildings on the map", "hl.buildings", on => Map.SetBuildings(on)));
+            // Fewer words on the map, for less clutter: the names Mapbox prints on it.
+            P(Toggle("Business names on the map", "hl.businessNames", on => Map.SetNames(on, Map.ShowStreetNames)));
+            P(Toggle("Street names on the map", "hl.streetNames", on => Map.SetNames(Map.ShowBusinessNames, on)));
             P(Toggle("Nearby cards along the bottom of the map", "hl.strip", on =>
             {
                 showStrip = on;
