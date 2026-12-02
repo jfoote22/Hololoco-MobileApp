@@ -1755,7 +1755,7 @@ namespace Hololoco
             // Focus: the map glides to the pin and centres it above the card.
             var focus = Div("focus-tile");
             focus.Add(new Icon("recenter", 30));
-            focus.Add(Text("Focus", "small"));
+            focus.Add(Text("Locate", "small"));
             focus.AddManipulator(new Clickable(() => FocusOn(drop)));
             head.Add(focus);
             card.Add(head);
@@ -3652,6 +3652,17 @@ namespace Hololoco
                 Preview.SetVisible(false);
             }
 
+            // The top, as on the map's card, drags down to close the sheet: the handle and the X, the
+            // item turning on its turntable, and its heading with Locate on the right.
+            var top = Div("sheet-top");
+            var bar = Div("sheet-bar");
+            bar.Add(Div("handle"));
+            var x = Div("close-x");
+            x.Add(new Icon("close", 20));
+            x.AddManipulator(new Clickable(Close));
+            bar.Add(x);
+            top.Add(bar);
+
             // The item turning on its turntable. The picture takes the box's shape, so it fills it.
             var preview = Div("preview");
             void ShowPicture() => preview.style.backgroundImage = new StyleBackground(Background.FromRenderTexture(Preview.Texture));
@@ -3660,7 +3671,7 @@ namespace Hololoco
             {
                 if (Preview.Fit(e.newRect.width, e.newRect.height)) ShowPicture();
             });
-            box.Add(preview);
+            top.Add(preview);
             Preview.Show(item["drop"]);
             Preview.SetVisible(true);
 
@@ -3678,7 +3689,7 @@ namespace Hololoco
             if (SpotOf(item) is { } spot)
             {
                 var locate = Div("focus-tile");
-                locate.Add(new Icon("pin", 30));
+                locate.Add(new Icon("recenter", 30));
                 locate.Add(Text("Locate", "small"));
                 locate.AddManipulator(new Clickable(() =>
                 {
@@ -3687,7 +3698,9 @@ namespace Hololoco
                 }));
                 head.Add(locate);
             }
-            box.Add(head);
+            top.Add(head);
+            box.Add(top);
+            DragToClose(box, top, Close);
             var worth = Words.Value((int?)item["valueNowCents"] ?? -1, (int?)offer.At("decayPercent") ?? 0, (int?)offer.At("decayDays") ?? 7);
             if (worth != null) box.Add(Text(worth, "muted mt-4"));
             var copyOf = CopyWords(item, true);
@@ -3695,7 +3708,8 @@ namespace Hololoco
                 box.Add(Text((int?)item["copy"] == 1 ? $"Copy {copyOf} · the first one collected" : $"Copy {copyOf} collected",
                     "strong mt-8"));
 
-            // Read across: Redeem the whole width (a coupon); View in AR, Close; Drop, Send to a friend.
+            // Read across: Redeem the whole width (a coupon); View in AR; Drop, Send to a friend.
+            // The X and dragging the top down close it.
             var actions = Div("stack mt-4");
             void Row(params VisualElement[] buttons)
             {
@@ -3705,31 +3719,33 @@ namespace Hololoco
                 actions.Add(row);
             }
             var viewInAr = Action("View in AR", () => { Close(); ViewItemInAr(item); }, "secondary");
-            var close = Action("Close", Close);
             if (status == "held")
             {
                 if (kind == "offer") Row(Action("Redeem", () => { Close(); _ = Redeem(item); }, "primary"));
-                Row(viewInAr, close);
                 if ((bool?)item["tradeable"] ?? true)
+                {
+                    Row(viewInAr);
                     Row(Action("Drop", () => { Close(); ChooseDrop(item); }, "secondary"),
                         Action("Send to a friend", () => { Close(); _ = GiveToFriend(item); }, "secondary"));
+                }
                 else if (ShelfOf(item) == "offers")
                 {
                     // It can't be given or dropped (the business's rule, or your own copy), so putting it
                     // back is how its space comes free. Its pin stays, to pick it up again.
                     box.Add(Text("This one can't be given or dropped.", "muted small mt-8"));
-                    Row(Action("Put it back", () =>
+                    Row(viewInAr, Action("Put it back", () =>
                     {
                         Close();
                         Confirm($"Put {(string)item["title"]} back? It frees a space in your bag, and it stays on the map to pick up again.",
                             () => _ = PutBack(item));
                     }, "secondary"));
                 }
+                else Row(viewInAr);
             }
             else
             {
                 box.Add(Text(status == "redeemed" ? "Redeemed." : "Dropped on the map. Go back to it to pick it up again.", "muted mt-12"));
-                Row(viewInAr, close);
+                Row(viewInAr);
             }
             box.Add(actions);
         }
@@ -4778,7 +4794,7 @@ namespace Hololoco
             // Focus: the map, gliding to the event's pin.
             var focus = Div("focus-tile");
             focus.Add(new Icon("recenter", 30));
-            focus.Add(Text("Focus", "small"));
+            focus.Add(Text("Locate", "small"));
             focus.AddManipulator(new Clickable(() =>
             {
                 Close();
