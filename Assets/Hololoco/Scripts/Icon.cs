@@ -38,6 +38,8 @@ namespace Hololoco
             ["heart"] = new[] { "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" },
             ["gift"] = new[] { "M4 10h16v10H4Z M3 7h18v3H3Z M12 7v13 M12 7c-1.5-3-5-3.5-5-1.2S9.5 7 12 7c2.5 0 5-.5 5-1.2S13.5 4 12 7" },
             ["pizza"] = new[] { "M12 3 21 18c-5 3-13 3-18 0L12 3Z M11 10h.01 M14 14h.01 M9 15h.01" },
+            ["burger"] = new[] { "M4 11a8 6 0 0 1 16 0Z M3.5 14h17 M5 17h14v1a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z M10 8h.01 M14 8h.01" },
+            ["popcorn"] = new[] { "M6 10h12l-1.5 11h-9L6 10Z M10 10l.5 11 M14 10l-.5 11 M6 10a2.5 2.5 0 0 1 2.5-4 3 3 0 0 1 5.5-1 3.5 3.5 0 0 1 4 5" },
             ["camera"] = new[] { "M4 8h3l2-3h6l2 3h3v11H4Z M15.5 13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0" },
             ["check"] = new[] { "M5 12.5 10 17.5 19 7" },
             ["community"] = new[] { "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75" },
@@ -81,6 +83,8 @@ namespace Hololoco
             "star" => "star",
             "gift" => "gift",
             "pizza" => "pizza",
+            "burger" => "burger",
+            "popcorn" => "popcorn",
             "note" => "chat",
             _ => type switch { "message" => "chat", "object" => "cube", _ => "ticket" },
         };

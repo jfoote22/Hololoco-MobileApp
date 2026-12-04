@@ -127,6 +127,7 @@ namespace Hololoco
         static readonly (string id, string name)[] Looks =
         {
             ("note", "Speech bubble"), ("heart", "Heart"), ("star", "Star"), ("gift", "Gift box"), ("cup", "Coffee cup"), ("pizza", "Pizza slice"),
+            ("burger", "Burger"), ("popcorn", "Popcorn"),
         };
 
         // ================================================================ start

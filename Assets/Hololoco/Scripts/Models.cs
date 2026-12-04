@@ -1,7 +1,8 @@
 // Loading a drop's 3D model (glTF/GLB): a ready-made object from the website, or
 // the business's upload. Used by the AR reveal, the bag's preview and its tiles.
 // Each file is kept on the phone for a few days (and in memory while the app runs),
-// so a model seen once comes back at once.
+// so a model seen once comes back at once. Copies of one model on screen share its
+// meshes and textures, which are freed when the last copy goes.
 
 using System;
 using System.Collections.Generic;
@@ -37,25 +38,23 @@ namespace Hololoco
         /// </summary>
         public static async Task<float> LoadInto(string url, Transform parent, float size, int layer, IDeferAgent deferAgent = null)
         {
-            var bytes = await Fetch(url);
-            if (bytes == null || parent == null) return -1;
+            var (import, shared) = await Acquire(url, deferAgent);
+            if (import == null) return -1;
+            if (parent == null)
+            {
+                Release(shared);
+                return -1;
+            }
             var root = new GameObject("model") { layer = layer }.transform;
             var inner = new GameObject("geometry") { layer = layer }.transform;
             inner.SetParent(root, false);
-            var import = new GltfImport(deferAgent: deferAgent);
-            var ok = await import.Load(bytes, new Uri(url)) && await import.InstantiateMainSceneAsync(inner);
-            if (!ok) Forget(url); // a bad copy: download it again next time
-            if (parent == null)
+            // The copy holds its share of the import from here, and gives it back when it goes.
+            root.gameObject.AddComponent<ImportOwner>().Shared = shared;
+            var ok = await import.InstantiateMainSceneAsync(inner);
+            if (!ok) Debug.LogWarning($"HOLOLOCO couldn't show {url}");
+            if (!ok || parent == null)
             {
                 Object.Destroy(root.gameObject);
-                import.Dispose();
-                return -1;
-            }
-            if (!ok)
-            {
-                Debug.LogWarning($"HOLOLOCO couldn't load {url}");
-                Object.Destroy(root.gameObject);
-                import.Dispose();
                 return -1;
             }
 
@@ -74,9 +73,51 @@ namespace Hololoco
             root.localScale = Vector3.one * scale;
             root.SetParent(parent, false);
             Animate(root);
-            // The import owns the meshes and textures: free them with the model.
-            root.gameObject.AddComponent<ImportOwner>().Import = import;
             return bounds.size.y * scale;
+        }
+
+        /// <summary>A file's import (its meshes, materials and textures) and how many copies on screen use it.</summary>
+        class Shared
+        {
+            public string Url;
+            public Task<GltfImport> Loading;
+            public int Holders;
+        }
+
+        static readonly Dictionary<string, Shared> imports = new();
+
+        /// <summary>
+        /// The file's import, loading it if no copy on screen has it: a bag of ten pizzas holds
+        /// one set of textures, not ten. Null if it couldn't be loaded. Give it back with Release.
+        /// </summary>
+        static async Task<(GltfImport, Shared)> Acquire(string url, IDeferAgent deferAgent)
+        {
+            if (!imports.TryGetValue(url, out var shared))
+                imports[url] = shared = new Shared { Url = url, Loading = LoadImport(url, deferAgent) };
+            shared.Holders++;
+            var import = await shared.Loading;
+            if (import == null) Release(shared);
+            return (import, shared);
+        }
+
+        /// <summary>One copy is done with the import; the last one frees it.</summary>
+        static void Release(Shared shared)
+        {
+            if (--shared.Holders > 0) return;
+            if (imports.TryGetValue(shared.Url, out var now) && now == shared) imports.Remove(shared.Url);
+            if (shared.Loading.IsCompletedSuccessfully) shared.Loading.Result?.Dispose();
+        }
+
+        static async Task<GltfImport> LoadImport(string url, IDeferAgent deferAgent)
+        {
+            var bytes = await Fetch(url);
+            if (bytes == null) return null;
+            var import = new GltfImport(deferAgent: deferAgent);
+            if (await import.Load(bytes, new Uri(url))) return import;
+            Debug.LogWarning($"HOLOLOCO couldn't load {url}");
+            import.Dispose();
+            Forget(url); // a bad copy: download it again next time
+            return null;
         }
 
         static readonly Dictionary<string, byte[]> kept = new();
@@ -191,10 +232,16 @@ namespace Hololoco
             return world;
         }
 
+        /// <summary>On a copy of a model: gives its share of the import back when the copy goes.</summary>
         class ImportOwner : MonoBehaviour
         {
-            public GltfImport Import;
-            void OnDestroy() => Import?.Dispose();
+            public Shared Shared;
+
+            void OnDestroy()
+            {
+                if (Shared != null) Release(Shared);
+                Shared = null;
+            }
         }
     }
 }
