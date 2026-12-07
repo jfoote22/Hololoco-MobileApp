@@ -4,7 +4,13 @@
 //   AddPackages      adds the packages the app needs, at the versions this editor recommends
 //   Configure        Android settings, ARCore on, Geospatial, UI theme, glTF shaders,
 //                    missing pickup prefabs (PickupPrefabs.cs), the scene
-//   BuildAndroid     Configure, then builds F:\Hololoco\Builds\Hololoco.apk
+//   BuildAndroid     Configure, then builds F:\Hololoco\Builds\Hololoco.apk (debug-signed, to share)
+//   BuildAndroidRelease  Configure, then builds F:\Hololoco\Builds\Hololoco.aab for Google Play,
+//                    signed with the upload key in F:\Hololoco\secrets (hololoco-upload.txt
+//                    names the keystore, alias and password), with a version code that rises
+//                    every build (yyMMddHH)
+//   BuildIOS         (with -buildTarget iOS) iPhone settings and ARKit, then the Xcode project in
+//                    F:\Hololoco\Builds\iOS
 //
 // The ARCore API key is read from F:\Hololoco\secrets\arcore-api-key.txt at build time,
 // so it never sits in the project's files. Without it, placement falls back to GPS and compass.
@@ -35,6 +41,9 @@ public static class HololocoSetup
     const string UiFolder = "Assets/Hololoco/UI";
     const string KeyFile = @"F:\Hololoco\secrets\arcore-api-key.txt";
     const string ApkPath = @"F:\Hololoco\Builds\Hololoco.apk";
+    const string AabPath = @"F:\Hololoco\Builds\Hololoco.aab";
+    const string UploadKeyFile = @"F:\Hololoco\secrets\hololoco-upload.txt";
+    const string IosPath = @"F:\Hololoco\Builds\iOS";
     const string CompanionPath = "Assets/Hololoco/Companion/Monkey.prefab";
 
     static bool HasKey => File.Exists(KeyFile) && File.ReadAllText(KeyFile).Trim().Length > 0;
@@ -78,14 +87,20 @@ public static class HololocoSetup
 
     // ------------------------------------------------------------------ configure
 
-    public static void Configure()
+    public static void Configure() => Configure(BuildTarget.Android);
+
+    /// <summary>The shared setup, with the platform about to be built active.</summary>
+    static void Configure(BuildTarget platform)
     {
-        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
-            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
+        if (EditorUserBuildSettings.activeBuildTarget != platform)
+            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildPipeline.GetBuildTargetGroup(platform), platform);
 
         // Android player settings. ARCore needs OpenGL ES 3 and 64-bit ARM.
         PlayerSettings.companyName = "Hololoco";
         PlayerSettings.productName = "Hololoco";
+        // The app icon: Hololoco's pin, white on teal (made with the store graphics).
+        var appIcon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Hololoco/UI/AppIcon.png");
+        if (appIcon != null) PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { appIcon }, IconKind.Any);
         PlayerSettings.bundleVersion = "0.1.0";
         PlayerSettings.Android.bundleVersionCode = 1;
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.hololoco.app");
@@ -375,5 +390,100 @@ public static class HololocoSetup
         var summary = report.summary;
         Debug.Log($"HOLOLOCO build: {summary.result}, {summary.totalErrors} errors, {summary.totalSize / (1024 * 1024)} MB, {summary.totalTime}");
         EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    /// <summary>The Google Play build: an app bundle signed with the upload key.</summary>
+    public static void BuildAndroidRelease()
+    {
+        Configure();
+        if (!File.Exists(UploadKeyFile))
+        {
+            Debug.LogError($"HOLOLOCO release build: no upload key ({UploadKeyFile}).");
+            EditorApplication.Exit(1);
+            return;
+        }
+        var key = File.ReadAllLines(UploadKeyFile)
+            .Select(l => l.Split(new[] { '=' }, 2))
+            .Where(p => p.Length == 2)
+            .ToDictionary(p => p[0].Trim(), p => p[1].Trim());
+        PlayerSettings.Android.useCustomKeystore = true;
+        PlayerSettings.Android.keystoreName = key["keystore"];
+        PlayerSettings.Android.keystorePass = key["password"];
+        PlayerSettings.Android.keyaliasName = key["alias"];
+        PlayerSettings.Android.keyaliasPass = key["password"];
+        // Each upload needs a higher number than the last.
+        PlayerSettings.Android.bundleVersionCode = int.Parse(System.DateTime.UtcNow.ToString("yyMMddHH"));
+        EditorUserBuildSettings.buildAppBundle = true;
+        Directory.CreateDirectory(Path.GetDirectoryName(AabPath));
+        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = AabPath,
+            target = BuildTarget.Android,
+            options = BuildOptions.None,
+        });
+        // Back to the debug key for everyday builds, and the password out of the project's settings.
+        PlayerSettings.Android.useCustomKeystore = false;
+        PlayerSettings.Android.keystorePass = "";
+        PlayerSettings.Android.keyaliasPass = "";
+        EditorUserBuildSettings.buildAppBundle = false;
+        var summary = report.summary;
+        Debug.Log($"HOLOLOCO release build: {summary.result}, version code {PlayerSettings.Android.bundleVersionCode}, " +
+                  $"{summary.totalErrors} errors, {summary.totalTime}");
+        EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    /// <summary>
+    /// The iPhone build: Configure (shared settings, the scene), then iPhone settings and ARKit,
+    /// then the Xcode project in F:\Hololoco\Builds\iOS. Open it on a Mac, choose the team
+    /// under Signing, and Product > Archive to upload to App Store Connect.
+    /// </summary>
+    public static void BuildIOS()
+    {
+        // Run with -buildTarget iOS, so the iPhone-only editor code (HololocoIosBuild) is compiled in.
+        Configure(BuildTarget.iOS);
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, "com.hololoco.app");
+        PlayerSettings.iOS.buildNumber = System.DateTime.UtcNow.ToString("yyMMddHH");
+        PlayerSettings.iOS.targetOSVersionString = "15.0";
+        PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPhoneAndiPad;
+        PlayerSettings.iOS.cameraUsageDescription = "For AR, and for scanning a business's counter card to redeem a coupon.";
+        PlayerSettings.iOS.locationUsageDescription =
+            "Hololoco shows what's around you on the map, and checks you're really there when you collect or redeem something.";
+        PlayerSettings.iOS.iOSUrlSchemes = new[] { "hololoco" };
+        PlayerSettings.iOS.appleEnableAutomaticSigning = true;
+        PlayerSettings.SetScriptingBackend(NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
+        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.iOS, false);
+        PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
+        ConfigureXrIos();
+        AssetDatabase.SaveAssets();
+
+        Directory.CreateDirectory(IosPath);
+        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { ScenePath },
+            locationPathName = IosPath,
+            target = BuildTarget.iOS,
+            options = BuildOptions.None,
+        });
+        var summary = report.summary;
+        Debug.Log($"HOLOLOCO iOS build: {summary.result}, {summary.totalErrors} errors, {summary.totalTime}");
+        EditorApplication.Exit(summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    /// <summary>XR Plug-in Management: ARKit for iPhone, started with the app.</summary>
+    static void ConfigureXrIos()
+    {
+        var perTarget = AssetDatabase.LoadAssetAtPath<XRGeneralSettingsPerBuildTarget>("Assets/XR/XRGeneralSettingsPerBuildTarget.asset");
+        if (perTarget == null) return;
+        if (!perTarget.HasManagerSettingsForBuildTarget(BuildTargetGroup.iOS))
+            perTarget.CreateDefaultManagerSettingsForBuildTarget(BuildTargetGroup.iOS);
+        var general = perTarget.SettingsForBuildTarget(BuildTargetGroup.iOS);
+        general.InitManagerOnStart = true;
+        var manager = perTarget.ManagerSettingsForBuildTarget(BuildTargetGroup.iOS);
+        if (!manager.activeLoaders.Any(l => l != null && l.GetType().FullName == "UnityEngine.XR.ARKit.ARKitLoader"))
+            XRPackageMetadataStore.AssignLoader(manager, "UnityEngine.XR.ARKit.ARKitLoader", BuildTargetGroup.iOS);
+        EditorUtility.SetDirty(perTarget);
+        EditorUtility.SetDirty(general);
+        EditorUtility.SetDirty(manager);
     }
 }

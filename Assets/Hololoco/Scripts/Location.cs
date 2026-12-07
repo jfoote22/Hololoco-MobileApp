@@ -128,6 +128,12 @@ namespace Hololoco
         }
 
         bool mockCheckFailed;
+#elif UNITY_IOS && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern bool HololocoLocationMocked();
+
+        /// <summary>iOS 15+ says when a location is simulated by software (Plugins/iOS/HololocoNative.mm).</summary>
+        bool ReadMocked() => HololocoLocationMocked();
 #else
         bool ReadMocked() => false;
 #endif

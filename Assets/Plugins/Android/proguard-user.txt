@@ -4,4 +4,14 @@
 ## Default ##
 -keep class com.unity3d.plugin.* { *; }
 
+## Hololoco's own Java (called by name from C# and from the manifest) ##
+-keep class com.hololoco.plugin.** { *; }
+
+### Module Progurad Rules ends ###
+
+### Module Progurad Rules starts ###
+
+## Default ##
+-keep class com.unity3d.plugin.* { *; }
+
 ### Module Progurad Rules ends ###

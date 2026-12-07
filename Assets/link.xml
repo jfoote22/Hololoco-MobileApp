@@ -1,0 +1,5 @@
+<!-- Assemblies the IL2CPP build must keep whole: ZXing (the QR reader, Scripts/Scanner.cs)
+     finds its decoders by type at run time. -->
+<linker>
+  <assembly fullname="zxing" preserve="all" />
+</linker>

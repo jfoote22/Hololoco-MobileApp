@@ -927,3 +927,30 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
 .sheet-bar { flex-direction: row; justify-content: flex-end; align-items: center; height: 34px; margin-top: -12px; margin-bottom: 8px; }
 .sheet-bar > .handle { position: absolute; left: 50%; top: 4px; translate: -20px 0; margin: 0; }
 .sheet-bar > .close-x { position: relative; right: 0; top: 0; }
+
+/* ---- scanning a counter card -------------------------------------------------------- */
+
+.scanner { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: #000000; overflow: hidden; }
+.scanner-video { position: absolute; -unity-background-scale-mode: stretch-to-fill; }
+.scanner-frame {
+    position: absolute; width: 240px; height: 240px; left: 50%; top: 50%; translate: -120px -150px;
+    border-width: 4px; border-color: #ffffff; border-radius: 22px;
+}
+.scanner-title { position: absolute; left: 20px; right: 20px; top: 60px; color: #ffffff; font-size: 22px; -unity-font-style: bold; -unity-text-align: middle-center; white-space: normal; }
+.scanner-hint { position: absolute; left: 28px; right: 28px; bottom: 140px; color: #ffffff; font-size: 16px; -unity-text-align: middle-center; white-space: normal; }
+.scanner-cancel { position: absolute; left: 28px; right: 28px; bottom: 56px; background-color: rgba(0, 0, 0, 0.45); color: #ffffff; border-color: #ffffff; }
+
+/* ---- redeemed: what staff see on the customer's phone ---------------------------------- */
+
+.redeemed-screen { background-color: var(--accent); justify-content: center; padding: 24px; }
+.redeemed-box { align-items: stretch; }
+.redeemed-box .text { color: var(--on-accent); white-space: normal; }
+.redeemed-ring {
+    width: 128px; height: 128px; border-radius: 64px; align-self: center; align-items: center; justify-content: center;
+    background-color: var(--on-accent); color: var(--accent); margin-bottom: 12px;
+}
+.redeemed-title { font-size: 40px; -unity-font-style: bold; -unity-text-align: middle-center; }
+.redeemed-check { font-size: 56px; letter-spacing: 8px; -unity-font-style: bold; -unity-text-align: middle-center; }
+.redeemed-clock { font-size: 20px; -unity-text-align: middle-center; margin-top: 4px; }
+.redeemed-box .action.primary { background-color: var(--on-accent); color: var(--accent); }
+.redeemed-box .action.secondary { border-color: var(--on-accent); color: var(--on-accent); }

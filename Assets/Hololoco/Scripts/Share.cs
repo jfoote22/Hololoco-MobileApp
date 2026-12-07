@@ -1,6 +1,6 @@
 // AR photos: takes a picture of the camera view (with the drop, without the
-// buttons), saves it to the phone's Pictures/Hololoco album, and opens Android's
-// share sheet. Saving through MediaStore needs no storage permission on Android 10+.
+// buttons), saves it to the phone's Pictures/Hololoco album (Photos on iPhone), and opens
+// the share sheet. Saving through MediaStore needs no storage permission on Android 10+.
 
 using System;
 using System.Collections;
@@ -33,6 +33,11 @@ namespace Hololoco
             done(message);
         }
 
+#if UNITY_IOS && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HololocoSharePhoto(string path);
+#endif
+
         static string SaveAndShare(byte[] png, string name)
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -61,6 +66,12 @@ namespace Hololoco
             using var chooser = intents.CallStatic<AndroidJavaObject>("createChooser", intent, "Share your photo");
             activity.Call("startActivity", chooser);
             return "Saved to Pictures/Hololoco.";
+#elif UNITY_IOS && !UNITY_EDITOR
+            // Saved to Photos, then the share sheet (Plugins/iOS/HololocoNative.mm).
+            var file = System.IO.Path.Combine(Application.temporaryCachePath, name);
+            System.IO.File.WriteAllBytes(file, png);
+            HololocoSharePhoto(file);
+            return "Saved to Photos.";
 #else
             var path = System.IO.Path.Combine(Application.persistentDataPath, name);
             System.IO.File.WriteAllBytes(path, png);

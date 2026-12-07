@@ -153,8 +153,22 @@ namespace Hololoco
             Map.SetNames(PlayerPrefs.GetInt("hl.businessNames", 1) == 1, PlayerPrefs.GetInt("hl.streetNames", 1) == 1);
             showStrip = PlayerPrefs.GetInt("hl.strip", 1) == 1;
             SetMode(Mode.Map);
-            if (!Supabase.SignedIn) ShowSignIn();
+            Arrival.CounterOpened += _ =>
+            {
+                ShowToast("Counter card opened. Tap Redeem on a coupon from there.");
+                OpenPanel("bag");
+            };
+            Arrival.Start(this);
+            Alerts.Resume();
+            // Everyone sees what Hololoco keeps, and agrees, before anything else.
+            if (PlayerPrefs.GetInt("hl.privacy", 0) < PrivacyVersion)
+                ShowPrivacy(() =>
+                {
+                    if (!Supabase.SignedIn) ShowSignIn();
+                });
+            else if (!Supabase.SignedIn) ShowSignIn();
             _ = RefreshPlayer();
+            _ = SendPrivacy();
         }
 
         void OnDestroy() => Skin.Changed -= ApplySkin;
@@ -820,8 +834,31 @@ namespace Hololoco
 
         // ================================================================ every frame
 
+        Rect safeArea;
+
+        /// <summary>
+        /// iPhone: keeps the interface clear of the notch, the Dynamic Island and the home bar
+        /// (the map and the camera still fill the screen behind). Android draws the same as before.
+        /// </summary>
+        void FitSafeArea()
+        {
+#if UNITY_IOS
+            if (root?.panel == null || Screen.safeArea == safeArea) return;
+            safeArea = Screen.safeArea;
+            var topLeft = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(safeArea.xMin, Screen.height - safeArea.yMax));
+            var bottomRight = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(safeArea.xMax, Screen.height - safeArea.yMin));
+            var whole = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(Screen.width, Screen.height));
+            root.style.position = Position.Absolute;
+            root.style.left = topLeft.x;
+            root.style.top = topLeft.y;
+            root.style.right = whole.x - bottomRight.x;
+            root.style.bottom = whole.y - bottomRight.y;
+#endif
+        }
+
         void Update()
         {
+            FitSafeArea();
             if (Location.HasFix) Map.SetPlayer(Location.Lat, Location.Lng, Location.Heading);
             status.text = Location.Denied ? "Hololoco needs your location to show what's around."
                 : !Location.HasFix ? "Finding your location…" : "";
@@ -1550,6 +1587,7 @@ namespace Hololoco
             try
             {
                 bag = (JArray)await Supabase.Rpc("my_inventory") ?? new JArray();
+                if (Location.HasFix) Alerts.SetCoupons(bag, Location.Lat, Location.Lng);
                 if (await Supabase.Rpc("my_player") is JObject p) SetPlayer(p);
                 if (panel == "bag") RenderPanel();
             }
@@ -3642,7 +3680,11 @@ namespace Hololoco
                     art.AddToClassList("tile-art-3d");
                     icon.style.display = DisplayStyle.None;
                 });
+            var ladder = drop.At("ladder") as JObject;
             var badge = Text(status == "redeemed" ? "Redeemed" : status == "dropped" ? "On the map"
+                : (string)item["passOn"] == "give" ? "For a friend"
+                : (string)item["passOn"] == "use" ? "First visit"
+                : ladder != null ? $"Visit {(int?)ladder["step"] ?? 2} of 4"
                 : drop.At("award") is JObject ? "Award"
                 : kind == "offer" || drop.At("collectible") is JObject ? Words.Rarity(rarity)
                 : ShelfOf(item) == "events" ? "Event" : kind == "message" ? "Message" : "3D object",
@@ -3720,6 +3762,7 @@ namespace Hololoco
             DragToClose(box, top, Close);
             var worth = Words.Value((int?)item["valueNowCents"] ?? -1, (int?)offer.At("decayPercent") ?? 0, (int?)offer.At("decayDays") ?? 7);
             if (worth != null) box.Add(Text(worth, "muted mt-4"));
+            foreach (var line in LadderLines(item)) box.Add(Text(line, "strong mt-8"));
             var copyOf = CopyWords(item, true);
             if (copyOf != null)
                 box.Add(Text((int?)item["copy"] == 1 ? $"Copy {copyOf} · the first one collected" : $"Copy {copyOf} collected",
@@ -3738,13 +3781,14 @@ namespace Hololoco
             var viewInAr = Action("View in AR", () => { Close(); ViewItemInAr(item); }, "secondary");
             if (status == "held")
             {
-                if (kind == "offer") Row(Action("Redeem", () => { Close(); _ = Redeem(item); }, "primary"));
+                if (kind == "offer") RedeemRows(item, Close, b => Row(b));
                 if ((bool?)item["tradeable"] ?? true)
                 {
                     Row(viewInAr);
                     Row(Action("Drop", () => { Close(); ChooseDrop(item); }, "secondary"),
                         Action("Send to a friend", () => { Close(); _ = GiveToFriend(item); }, "secondary"));
                 }
+                else if ((string)item["passOn"] == "give") Row(viewInAr);
                 else if (ShelfOf(item) == "offers")
                 {
                     // It can't be given or dropped (the business's rule, or your own copy), so putting it
@@ -3851,10 +3895,33 @@ namespace Hololoco
 
         void RenderDrop()
         {
-            P(Text("Leave a message", "h1"));
+            P(Text(dropOffer ? "Put an offer here" : "Leave a message", "h1"));
             if (!Supabase.SignedIn)
             {
                 SignInPrompt("Sign in to leave messages for people who come by.");
+                return;
+            }
+            if (canOffer == null) _ = LoadCanOffer();
+            if (canOffer == true)
+            {
+                // A business chooses: a message, or an offer for its business (a booth, a stall).
+                var kinds = Div("looks-picker");
+                foreach (var (offer, name) in new[] { (false, "Message"), (true, "Offer for my business") })
+                {
+                    var chip = new Tap(name, () =>
+                    {
+                        dropOffer = offer;
+                        RenderPanel();
+                    });
+                    chip.AddToClassList("look-chip");
+                    chip.EnableInClassList("selected", offer == dropOffer);
+                    kinds.Add(chip);
+                }
+                P(kinds);
+            }
+            if (dropOffer && canOffer == true)
+            {
+                RenderOfferForm();
                 return;
             }
             P(Text("It goes right where you're standing, for anyone who comes by.", "muted mt-8"));
@@ -4015,6 +4082,12 @@ namespace Hololoco
 
             P(Text("Settings", "strong section-title"));
             P(Toggle("Tell me when I'm near a drop", "hl.alerts", null));
+            P(Toggle("Alerts when the app is closed", "hl.closedAlerts", on =>
+            {
+                Alerts.Turn(on);
+                RenderPanel();
+            }, false));
+            P(Text(ClosedAlertsNote(), "muted small mt-4"));
             P(Toggle("3D buildings on the map", "hl.buildings", on => Map.SetBuildings(on)));
             // Fewer words on the map, for less clutter: the names Mapbox prints on it.
             P(Toggle("Business names on the map", "hl.businessNames", on => Map.SetNames(on, Map.ShowStreetNames)));
@@ -4084,8 +4157,12 @@ namespace Hololoco
                     avatarLetter.text = "?";
                     RenderPanel();
                 }, "link"));
+                signOut.Add(Action("Delete account", ConfirmDeleteAccount, "danger"));
                 P(signOut);
             }
+            var legal = Div("stack");
+            legal.Add(Action("Privacy and terms", () => Application.OpenURL(Config.SiteUrl + "/legal"), "link"));
+            P(legal);
         }
 
         VisualElement Toggle(string label, string key, Action<bool> changed, bool byDefault = true)
@@ -4099,6 +4176,374 @@ namespace Hololoco
                 changed?.Invoke(e.newValue);
             });
             return toggle;
+        }
+
+        // ================================================================ privacy
+
+        /// <summary>Goes up when what's kept changes; everyone is asked to agree again. Keep in step with the website's Legal.tsx.</summary>
+        const int PrivacyVersion = 1;
+
+        /// <summary>What Hololoco keeps, in short, before anything else. Agreeing is needed to play.</summary>
+        void ShowPrivacy(Action then)
+        {
+            var box = Overlay("at-top");
+            var overlay = box.parent;
+            box.Add(Text("Your privacy", "display"));
+            box.Add(Text("Hololoco keeps only what the game needs.", "muted mt-8"));
+            foreach (var line in new[]
+                     {
+                         "Your email to sign in, the name you choose, and what you collect and redeem.",
+                         "Where you are when you collect or redeem something, to check you're really there. Not a history of where you've been.",
+                         "Businesses see your trading name when you redeem their coupon, and who brought you. Never your email or location.",
+                         "Never sold, no ads, no tracking across other apps. Delete your account any time in Me.",
+                     })
+                box.Add(Text("•  " + line, "mt-8"));
+            var buttons = Div("stack mt-16");
+            buttons.Add(Action("Agree and continue", () =>
+            {
+                PlayerPrefs.SetInt("hl.privacy", PrivacyVersion);
+                PlayerPrefs.Save();
+                overlay.RemoveFromHierarchy();
+                _ = SendPrivacy();
+                then?.Invoke();
+            }, "primary"));
+            buttons.Add(Action("Read the full privacy notice", () => Application.OpenURL(Config.SiteUrl + "/legal"), "link"));
+            box.Add(buttons);
+        }
+
+        /// <summary>Records the agreement on the account too, once it's signed in.</summary>
+        async Task SendPrivacy()
+        {
+            var agreed = PlayerPrefs.GetInt("hl.privacy", 0);
+            if (!Supabase.SignedIn || agreed < PrivacyVersion || PlayerPrefs.GetString("hl.privacySent", "") == $"{Supabase.UserId}:{agreed}") return;
+            try
+            {
+                await Supabase.Rpc("accept_privacy", new JObject { ["version"] = agreed });
+                PlayerPrefs.SetString("hl.privacySent", $"{Supabase.UserId}:{agreed}");
+                PlayerPrefs.Save();
+            }
+            catch (Exception)
+            {
+                // Tried again next start.
+            }
+        }
+
+        string ClosedAlertsNote()
+        {
+            if (!Alerts.On)
+                return "For coupons you hold and new deals nearby. Your phone checks where you are; Hololoco doesn't keep it.";
+            return Alerts.Allowed() == false
+                ? "Allow notifications, and location \"All the time\", in your phone's settings for these to work."
+                : "On. Quiet from 9 pm to 9 am.";
+        }
+
+        void ConfirmDeleteAccount()
+        {
+            Confirm("Delete your account and everything in it? Your coupons, items, friends and history go too. This can't be undone.", async () =>
+            {
+                try
+                {
+                    await Supabase.Rpc("delete_my_account");
+                    Supabase.SignOut();
+                    player = null;
+                    tester = testMode = false;
+                    bag = new JArray();
+                    myQuests = new JArray();
+                    levelText.text = "Level 1";
+                    levelFill.style.width = 0;
+                    avatarLetter.text = "?";
+                    RenderPanel();
+                    ShowToast("Your account is deleted.");
+                }
+                catch (Exception e)
+                {
+                    ShowToast(Words.For(e));
+                }
+            });
+        }
+
+        // ================================================================ redeeming at the counter
+
+        /// <summary>How near a counter card the Scan button turns on (the server allows 150 m plus the fix's accuracy).</summary>
+        const float CounterReach = 150f;
+
+        /// <summary>"Visit 2 of 4 at Café X · Good until Jan 4", and what a pass-on is for.</summary>
+        static System.Collections.Generic.IEnumerable<string> LadderLines(JToken item)
+        {
+            var business = (string)item["drop"].At("owner").At("name") ?? "the business";
+            if ((string)item["passOn"] == "give")
+                yield return $"For a friend who's never been to {business}. Give it to them: it's their first visit's coupon.";
+            else if ((string)item["passOn"] == "use")
+                yield return $"A friend gave you this for your first visit to {business}.";
+            else if (item["ladder"] is JObject ladder)
+                yield return $"Visit {(int?)ladder["step"] ?? 2} of 4 at {business}: each one you use brings the next.";
+            if (!Missing(item["validUntil"]))
+                yield return $"Good until {((DateTime)item["validUntil"]).ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)}";
+        }
+
+        /// <summary>How far the nearest of the coupon's counter cards is, or null when its business has none.</summary>
+        float? CounterDistance(JToken item)
+        {
+            if (item["counters"] is not JArray counters || counters.Count == 0) return null;
+            if (!Location.HasFix) return float.MaxValue;
+            return counters.Min(c => Geo.Distance(Location.Lat, Location.Lng, (double)c["lat"], (double)c["lng"]));
+        }
+
+        /// <summary>
+        /// A coupon's redeem buttons. At a business with counter cards: near one, Scan the counter
+        /// card (or Redeem here, just after opening its link); further off, how far to go. The
+        /// 6-digit code always works too. A pass-on you earned is given, not redeemed.
+        /// </summary>
+        void RedeemRows(JToken item, Action close, Action<VisualElement> row)
+        {
+            if ((string)item["passOn"] == "give")
+            {
+                row(Action("Give to a friend", () => { close(); _ = GiveToFriend(item); }, "primary"));
+                return;
+            }
+            var distance = CounterDistance(item);
+            if (distance == null)
+            {
+                row(Action("Redeem", () => { close(); _ = Redeem(item); }, "primary"));
+                return;
+            }
+            var business = (string)item["drop"].At("owner").At("name") ?? "the business";
+            var near = distance.Value <= CounterReach + Mathf.Min(Location.Accuracy, 50f);
+            if (near && Arrival.PendingCounter is { } opened)
+                row(Action("Redeem here", () => { close(); _ = RedeemAtCounter(item, opened); }, "primary"));
+            else if (near)
+                row(Action("Scan the counter card", () => { close(); ScanToRedeem(item); }, "primary"));
+            else
+                row(Action(distance.Value == float.MaxValue ? "Finding your location…" : $"Go to {business} to redeem · {Words.Distance(distance.Value)}",
+                    () => ShowToast($"Redeem at {business}: scan the Hololoco card by the counter."), "secondary"));
+            row(Action("Use a code instead", () => { close(); _ = Redeem(item); }, "link"));
+        }
+
+        void ScanToRedeem(JToken item)
+        {
+            var business = (string)item["drop"].At("owner").At("name") ?? "the business";
+            Scanner.Open(root, $"Scan the card at {business}", code => _ = RedeemAtCounter(item, code));
+        }
+
+        async Task RedeemAtCounter(JToken item, string code)
+        {
+            if (!Location.HasFix)
+            {
+                ShowToast("Finding your location…");
+                return;
+            }
+            try
+            {
+                var result = await Supabase.Rpc("redeem_at_counter", new JObject
+                {
+                    ["item_id"] = (string)item["id"], ["counter_code"] = code, ["lat"] = Location.Lat, ["lng"] = Location.Lng,
+                    ["accuracy_m"] = Location.Accuracy, ["mock"] = Location.Mocked,
+                });
+                Arrival.PendingCounter = null;
+                Vibrate();
+                ShowRedeemed(result);
+                _ = RefreshBag();
+            }
+            catch (Exception e)
+            {
+                ShowToast(Words.For(e));
+            }
+        }
+
+        /// <summary>
+        /// What staff see on the customer's phone: Redeemed, what it was, the business and card,
+        /// and a three-digit check number that their screen shows too. The clock ticks and the
+        /// ring pulses, so it can't be a screenshot.
+        /// </summary>
+        void ShowRedeemed(JToken r)
+        {
+            var overlay = Div("overlay redeemed-screen");
+            var box = Div("redeemed-box");
+            var ring = Div("redeemed-ring");
+            ring.Add(new Icon("check", 72));
+            box.Add(ring);
+            box.Add(Text("Redeemed", "redeemed-title"));
+            box.Add(Text((string)r["savings"] ?? (string)r["title"], "display center mt-8"));
+            box.Add(Text($"at {(string)r["business"]} · {(string)r["counter"]}", "center mt-4"));
+            box.Add(Text("Check number", "small center mt-16"));
+            box.Add(Text((string)r["check"] ?? "---", "redeemed-check"));
+            var clock = Text("", "redeemed-clock");
+            box.Add(clock);
+            var terms = (string)r["terms"];
+            if (!string.IsNullOrEmpty(terms)) box.Add(Text("Terms: " + terms, "small center mt-8"));
+            var visit = (int?)r["visit"] ?? 1;
+            var referred = (string)r["referredBy"];
+            box.Add(Text(visit == 1 ? referred != null ? $"Your first visit, brought by @{referred}." : "Your first visit."
+                : $"Visit {visit}.", "strong center mt-16"));
+            if (r["next"] is JObject next)
+                box.Add(Text($"Next time: {(string)next["drop"].At("offer").At("savings") ?? (string)next["title"]}. It's in your bag.", "center mt-4"));
+            var passOns = r["passOns"] as JArray;
+            if (passOns?.Count > 0)
+                box.Add(Text("You got a pass-on coupon for a friend who's never been.", "center mt-4"));
+            var buttons = Div("stack mt-16");
+            if (passOns?.Count > 0)
+                buttons.Add(Action("Give the pass-on to a friend", () =>
+                {
+                    overlay.RemoveFromHierarchy();
+                    _ = GiveToFriend(passOns[0]);
+                }, "secondary"));
+            buttons.Add(Action("Done", () => overlay.RemoveFromHierarchy(), "primary"));
+            box.Add(buttons);
+            overlay.Add(box);
+            root.Add(overlay);
+            toast.BringToFront();
+            var start = Time.realtimeSinceStartup;
+            overlay.schedule.Execute(() =>
+            {
+                clock.text = DateTime.Now.ToString("h:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture);
+                var s = 1f + 0.06f * Mathf.Sin((Time.realtimeSinceStartup - start) * 4f);
+                ring.style.scale = new Scale(new Vector3(s, s, 1f));
+            }).Every(50);
+        }
+
+        static void Vibrate()
+        {
+#if UNITY_ANDROID || UNITY_IOS
+            Handheld.Vibrate();
+#endif
+        }
+
+        // ================================================================ a business's offer from the app
+
+        /// <summary>Whether this account may put offers on the map (a plan with offers), once known.</summary>
+        bool? canOffer;
+        /// <summary>The Drop screen is making an offer, not a message.</summary>
+        bool dropOffer;
+
+        async Task LoadCanOffer()
+        {
+            try
+            {
+                var p = await Supabase.Rpc("my_plan");
+                var id = (string)p?["plan"];
+                var staff = (bool?)p?["staff"] ?? false;
+                var current = (p?["plans"] as JArray)?.FirstOrDefault(x => (string)x["id"] == id);
+                canOffer = staff || ((bool?)current?["offers"] ?? false);
+            }
+            catch (Exception)
+            {
+                canOffer = false;
+            }
+            if (panel == "drop" && canOffer == true) RenderPanel();
+        }
+
+        /// <summary>
+        /// An offer where the business is standing (a booth, a stall, a pop-up): what people
+        /// get, terms, how many, how rare. It's checked before it goes on the map, like one
+        /// made on the website.
+        /// </summary>
+        void RenderOfferForm()
+        {
+            P(Text("It goes right where you're standing. People find it on the map, collect it and redeem it here.", "muted mt-8"));
+            var savings = new TextField("What people get") { maxLength = 80 };
+            var title = new TextField("Title") { maxLength = 70 };
+            var terms = new TextField("Terms (optional)") { maxLength = 300 };
+            var quantity = new TextField("How many") { value = "50", keyboardType = TouchScreenKeyboardType.NumberPad };
+            P(savings);
+            P(title);
+            P(terms);
+            P(quantity);
+            P(Text("How rare", "strong small mt-16"));
+            var rarity = "common";
+            var rarities = Div("looks-picker");
+            foreach (var (id, name) in new[] { ("common", "Common"), ("uncommon", "Uncommon"), ("rare", "Rare") })
+            {
+                var chip = new Tap(name, null);
+                chip.AddToClassList("look-chip");
+                chip.clicked += () =>
+                {
+                    rarity = id;
+                    foreach (var other in rarities.Children()) other.EnableInClassList("selected", other == chip);
+                };
+                chip.EnableInClassList("selected", id == rarity);
+                rarities.Add(chip);
+            }
+            P(rarities);
+            P(Text("Epic and legendary open later.", "muted small mt-4"));
+            P(Text("How it looks", "strong small mt-16"));
+            var look = "gift";
+            var looks = Div("looks-picker");
+            foreach (var (id, name) in Looks)
+            {
+                var chip = new Tap(name, null);
+                chip.AddToClassList("look-chip");
+                chip.clicked += () =>
+                {
+                    look = id;
+                    foreach (var other in looks.Children()) other.EnableInClassList("selected", other == chip);
+                };
+                chip.EnableInClassList("selected", id == look);
+                looks.Add(chip);
+            }
+            P(looks);
+            var quests = new UnityEngine.UIElements.Toggle("Let it be part of quests") { value = false };
+            quests.AddToClassList("switch");
+            quests.AddToClassList("mt-16");
+            P(quests);
+            var error = Text("", "error mt-8");
+            var buttons = Div("stack");
+            buttons.Add(Action("Put the offer here", () =>
+                _ = PostOffer(savings.value, title.value, terms.value, quantity.value, rarity, look, quests.value, error), "primary"));
+            buttons.Add(Action("Cancel", ClosePanel, "link"));
+            P(buttons);
+            P(error);
+        }
+
+        async Task PostOffer(string savings, string title, string terms, string quantity, string rarity, string look, bool inQuests, Label error)
+        {
+            error.text = "";
+            if (string.IsNullOrWhiteSpace(savings))
+            {
+                error.text = "Say what people get.";
+                return;
+            }
+            if (!int.TryParse(quantity, out var count) || count < 1 || count > 100000)
+            {
+                error.text = "How many: a number from 1 to 100,000.";
+                return;
+            }
+            if (!Location.HasFix)
+            {
+                error.text = "Finding your location…";
+                return;
+            }
+            var payload = new JObject
+            {
+                ["type"] = "offer",
+                ["title"] = string.IsNullOrWhiteSpace(title) ? savings.Trim() : title.Trim(),
+                ["description"] = "",
+                ["objectId"] = look, ["assetId"] = null,
+                ["placement"] = new JObject { ["lat"] = Location.Lat, ["lng"] = Location.Lng, ["height"] = 0, ["size"] = 2, ["turn"] = Mathf.Round(Location.Heading) % 360 },
+                ["timeZone"] = TimeZoneId(), ["timing"] = new JObject { ["kind"] = "always" },
+                ["audience"] = "everyone",
+                ["offer"] = new JObject
+                {
+                    ["savings"] = savings.Trim(), ["terms"] = terms?.Trim() ?? "", ["quantity"] = count, ["perPerson"] = 1,
+                    ["rarity"] = rarity, ["inQuests"] = inQuests, ["kind"] = "deal", ["category"] = "other", ["tradeable"] = true,
+                    ["valueCents"] = null, ["decayPercent"] = 0, ["decayDays"] = 7,
+                },
+            };
+            try
+            {
+                await Supabase.Rpc("save_drop", new JObject { ["payload"] = payload });
+                ShowToast("Sent. It goes on the map once it's checked, usually within minutes.");
+                dropOffer = false;
+                ClosePanel();
+                lastFetch = -999f;
+            }
+            catch (HololocoError e) when (e.Code == "profile_incomplete")
+            {
+                ShowProfileForm(() => _ = PostOffer(savings, title, terms, quantity, rarity, look, inQuests, error));
+            }
+            catch (Exception e)
+            {
+                error.text = Words.For(e);
+            }
         }
 
         // ================================================================ bag actions
@@ -5394,6 +5839,7 @@ namespace Hololoco
                 try
                 {
                     await Supabase.VerifyCode(email.value, code.value);
+                    _ = SendPrivacy();
                     overlay.RemoveFromHierarchy();
                     await RefreshPlayer();
                     lastFetch = -999f;
@@ -5579,7 +6025,8 @@ namespace Hololoco
         }
 
         static string RarityClass(string prefix, string type, string rarity) =>
-            rarity is "common" or "uncommon" or "rare" or "ultra_rare" or "legendary" ? $"{prefix}-{rarity}"
+            rarity == "epic" ? $"{prefix}-ultra_rare"
+            : rarity is "common" or "uncommon" or "rare" or "ultra_rare" or "legendary" ? $"{prefix}-{rarity}"
             : type == "offer" ? $"{prefix}-common" : $"{prefix}-plain";
 
         static VisualElement Thumb(string type, string rarity, string objectId, bool big = false)
