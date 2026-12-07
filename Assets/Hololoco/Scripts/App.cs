@@ -3684,7 +3684,7 @@ namespace Hololoco
             var badge = Text(status == "redeemed" ? "Redeemed" : status == "dropped" ? "On the map"
                 : (string)item["passOn"] == "give" ? "For a friend"
                 : (string)item["passOn"] == "use" ? "First visit"
-                : ladder != null ? $"Visit {(int?)ladder["step"] ?? 2} of 4"
+                : ladder != null ? $"Visit {(int?)ladder["step"] ?? 2} of {(int?)ladder["of"] ?? 4}"
                 : drop.At("award") is JObject ? "Award"
                 : kind == "offer" || drop.At("collectible") is JObject ? Words.Rarity(rarity)
                 : ShelfOf(item) == "events" ? "Event" : kind == "message" ? "Message" : "3D object",
@@ -4276,7 +4276,14 @@ namespace Hololoco
             else if ((string)item["passOn"] == "use")
                 yield return $"A friend gave you this for your first visit to {business}.";
             else if (item["ladder"] is JObject ladder)
-                yield return $"Visit {(int?)ladder["step"] ?? 2} of 4 at {business}: each one you use brings the next.";
+            {
+                int step = (int?)ladder["step"] ?? 2, of = (int?)ladder["of"] ?? 4;
+                yield return step < of
+                    ? $"Visit {step} of {of} at {business}: each one you use brings the next."
+                    : (bool?)ladder["repeats"] == true
+                        ? $"Visit {step} of {of} at {business}: you're a regular, so using it brings another."
+                        : $"Visit {step} of {of} at {business}: the last one on the ladder.";
+            }
             if (!Missing(item["validUntil"]))
                 yield return $"Good until {((DateTime)item["validUntil"]).ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)}";
         }
