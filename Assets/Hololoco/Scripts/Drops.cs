@@ -333,6 +333,7 @@ namespace Hololoco
                 "drop_in_use" => "It's a stop in a quest, event or trail, so it stays on the map.",
                 "sold_out" => "That offer has run out.",
                 "already_captured" => "You've already captured that one.",
+                "welcome_taken" => "That's a welcome deal for first-timers, and it's one per person. You've had this place's already.",
                 "not_tradeable" => "The business doesn't allow trading this one.",
                 "limit_dropped" => "You have 20 items out on the map already.",
                 "item_not_found" or "item_not_available" => "That item isn't in your bag anymore.",
