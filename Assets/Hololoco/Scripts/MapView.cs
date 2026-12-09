@@ -14,6 +14,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -22,7 +23,11 @@ namespace Hololoco
     public class MapView : MonoBehaviour
     {
         public const int Layer = 8;
-        const int Zoom = 16;
+        /// <summary>
+        /// The tiles' zoom level: 16 up close, coarser as the camera pulls back (SetZoomForDistance), so
+        /// the same 9 x 9 tiles cover more ground and the fog, worked out from the tile size, moves out with them.
+        /// </summary>
+        int Zoom = 16;
         const double EarthRadius = 6378137.0;
         /// <summary>Mapbox's classic look for light skins; the dark navigation map for dark ones.</summary>
         const string LightStyle = "mapbox/streets-v12", DarkStyle = "mapbox/navigation-night-v1";
@@ -61,6 +66,8 @@ namespace Hololoco
         public Func<Vector2, bool> SwipedUp = _ => false;
         /// <summary>Where on screen a spot the camera glides to ends up, from 0 at the bottom to 1 at the top.</summary>
         public float LookHeight = 0.5f;
+        /// <summary>Where on screen the player sits while the map follows them (0 bottom, 1 top): higher when a sheet covers the bottom.</summary>
+        public float FollowHeight = 0.5f;
 
         // Camera
         public float Distance = 320f;
@@ -137,7 +144,7 @@ namespace Hololoco
 
         (double, double) MercatorOf(Vector3 world) => (originX + world.x / scale, originY + world.z / scale);
 
-        static (int, int) TileOf(double mx, double my)
+        (int, int) TileOf(double mx, double my)
         {
             var n = 1 << Zoom;
             var x = (int)Math.Floor((mx + Math.PI * EarthRadius) / (2 * Math.PI * EarthRadius) * n);
@@ -232,6 +239,163 @@ namespace Hololoco
         {
             following = true;
             gliding = false;
+        }
+
+        /// <summary>The map follows the player (false once it's been panned away or sent somewhere).</summary>
+        public bool Following => following && !gliding;
+
+        /// <summary>Where the camera looks: the middle of the map, in lat and lng. False before the first fix.</summary>
+        public bool FocusLatLng(out double lat, out double lng)
+        {
+            lat = lng = 0;
+            if (!hasOrigin) return false;
+            // The middle of what's in view: the spot at FollowHeight up the screen.
+            var (mx, my) = MercatorOf(focus + (Camera != null ? GroundOffset(FollowHeight) : Vector3.zero));
+            lng = mx / EarthRadius * 180.0 / Math.PI;
+            lat = (2.0 * Math.Atan(Math.Exp(my / EarthRadius)) - Math.PI / 2.0) * 180.0 / Math.PI;
+            return true;
+        }
+
+        /// <summary>Where a spot is on screen (pixels from the bottom left, z = depth). False when it's behind the camera.</summary>
+        public bool ScreenOf(double lat, double lng, out Vector3 screen)
+        {
+            screen = default;
+            if (!hasOrigin || Camera == null || !Camera.enabled) return false;
+            screen = Camera.WorldToScreenPoint(World(lat, lng) + Vector3.up * 1.5f);
+            return screen.z > 0;
+        }
+
+        /// <summary>The farthest the camera zooms out (Explore lets it go farther, to see a big scan).</summary>
+        public float MaxDistance = 1200f;
+
+        // ------------------------------------------------------------------ areas
+
+        /// <summary>
+        /// A circle on the ground in real metres, built from the same pulse as the player's sight:
+        /// aiming a scan, a scan that's running (with an edge that empties like a clock), a Watch eye.
+        /// </summary>
+        public class Area
+        {
+            public string Id;
+            public double Lat, Lng;
+            public float Radius;
+            public Color Colour = new(0f, 0.47f, 0.54f);
+            /// <summary>Seconds for one sweep out to the edge.</summary>
+            public float Period = 2f;
+            /// <summary>The share of its time left (0 to 1), drawn as the edge; below 0, a whole edge.</summary>
+            public float Left = -1f;
+            /// <summary>A soft fill inside.</summary>
+            public bool Fill;
+            /// <summary>Until this time (Time.time), a strong, quick sweep: a scan going off.</summary>
+            public float BurstUntil;
+        }
+
+        class AreaView
+        {
+            public Area Area;
+            public Transform Pulse, Disc;
+            public LineRenderer Edge;
+            public GameObject Root;
+        }
+
+        readonly Dictionary<string, AreaView> areaViews = new();
+        static Texture2D discTexture;
+
+        /// <summary>The areas to draw now; ones no longer listed go.</summary>
+        public void SetAreas(IList<Area> list)
+        {
+            var keep = new HashSet<string>();
+            foreach (var a in list)
+            {
+                keep.Add(a.Id);
+                if (!areaViews.TryGetValue(a.Id, out var view))
+                {
+                    var go = new GameObject("area " + a.Id) { layer = Layer };
+                    go.transform.SetParent(transform, false);
+                    view = new AreaView { Root = go };
+                    view.Pulse = Quad("pulse", go.transform, RingTexture(), 2f);
+                    view.Disc = Quad("disc", go.transform, DiscTexture(), 2f);
+                    var edge = new GameObject("edge") { layer = Layer };
+                    edge.transform.SetParent(go.transform, false);
+                    view.Edge = edge.AddComponent<LineRenderer>();
+                    view.Edge.useWorldSpace = true;
+                    view.Edge.alignment = LineAlignment.TransformZ;
+                    edge.transform.rotation = Quaternion.Euler(90, 0, 0);
+                    view.Edge.numCapVertices = 2;
+                    view.Edge.sharedMaterial = new Material(glowMaterial) { mainTexture = Texture2D.whiteTexture };
+                    view.Edge.startColor = view.Edge.endColor = Color.white;
+                    areaViews[a.Id] = view;
+                }
+                view.Area = a;
+            }
+            foreach (var id in areaViews.Keys.Where(k => !keep.Contains(k)).ToList())
+            {
+                Destroy(areaViews[id].Root);
+                areaViews.Remove(id);
+            }
+        }
+
+        void DrawAreas(float unit)
+        {
+            foreach (var view in areaViews.Values)
+            {
+                var a = view.Area;
+                var centre = World(a.Lat, a.Lng) + Vector3.up * 0.6f;
+                view.Root.transform.position = Vector3.zero;
+                var burst = Time.time < a.BurstUntil;
+                var t = Mathf.Repeat(Time.time / (burst ? 0.8f : Mathf.Max(a.Period, 0.2f)), 1f);
+                var r = Mathf.Lerp(unit * 0.6f, a.Radius, 1f - (1f - t) * (1f - t));
+                view.Pulse.position = centre;
+                view.Pulse.localScale = Vector3.one * r;
+                var colour = a.Colour;
+                colour.a = (1 - t) * (burst ? 1f : 0.7f);
+                view.Pulse.GetComponent<Renderer>().material.SetColor("_Color", colour);
+
+                view.Disc.gameObject.SetActive(a.Fill);
+                if (a.Fill)
+                {
+                    view.Disc.position = centre - Vector3.up * 0.2f;
+                    view.Disc.localScale = Vector3.one * a.Radius;
+                    var fill = a.Colour;
+                    fill.a = 0.13f;
+                    view.Disc.GetComponent<Renderer>().material.SetColor("_Color", fill);
+                }
+
+                // The edge: whole, or the share of time left, going round clockwise from north.
+                var share = a.Left < 0f ? 1f : Mathf.Clamp01(a.Left);
+                var points = Mathf.Max(2, Mathf.CeilToInt(96 * share) + 1);
+                view.Edge.positionCount = points;
+                for (var i = 0; i < points; i++)
+                {
+                    var angle = share * 2f * Mathf.PI * i / (points - 1);
+                    view.Edge.SetPosition(i, centre + new Vector3(Mathf.Sin(angle), 0, Mathf.Cos(angle)) * a.Radius);
+                }
+                view.Edge.widthMultiplier = unit * (a.Left < 0f ? 0.18f : 0.3f);
+                var line = a.Colour;
+                line.a = a.Left < 0f ? 0.55f : 0.9f;
+                view.Edge.sharedMaterial.SetColor("_Color", line);
+            }
+        }
+
+        /// <summary>A soft white disc, tinted by the material: an area's fill.</summary>
+        static Texture2D DiscTexture()
+        {
+            if (discTexture != null) return discTexture;
+            const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color32[size * size];
+            for (var y = 0; y < size; y++)
+            for (var x = 0; x < size; x++)
+            {
+                var dx = (x + 0.5f) / size * 2f - 1f;
+                var dy = (y + 0.5f) / size * 2f - 1f;
+                var a = Mathf.Clamp01((1f - Mathf.Sqrt(dx * dx + dy * dy)) * 40f);
+                pixels[y * size + x] = new Color32(255, 255, 255, (byte)(a * 255));
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            discTexture = texture;
+            return texture;
         }
 
         /// <summary>
@@ -349,7 +513,7 @@ namespace Hololoco
             else player = Vector3.Lerp(player, playerTarget, 1f - Mathf.Exp(-Time.deltaTime / 0.9f));
             heading = Mathf.LerpAngle(heading, headingTarget, 1f - Mathf.Exp(-Time.deltaTime / 0.35f));
             if (gliding) Glide();
-            else if (following) focus = Vector3.Lerp(focus, player, 1f - Mathf.Exp(-6f * Time.deltaTime));
+            else if (following) focus = Vector3.Lerp(focus, player - GroundOffset(FollowHeight), 1f - Mathf.Exp(-6f * Time.deltaTime));
 
             var rotation = Quaternion.Euler(Pitch, Bearing, 0);
             Camera.transform.position = focus - rotation * Vector3.forward * Distance;
@@ -375,7 +539,12 @@ namespace Hololoco
             var edgeDepth = (-qb + Mathf.Sqrt(Mathf.Max(0f, qb * qb - 4f * qa * qc))) / (2f * qa);
             var fogEnd = Mathf.Min(Distance * 3.6f, edgeDepth * 0.97f);
             RenderSettings.fogEndDistance = fogEnd;
-            RenderSettings.fogStartDistance = Mathf.Min(Distance * 1.3f, fogEnd * 0.55f);
+            // Far out (Explore's big scans) the middle of the view is about Distance away: keep the fog
+            // past it, so only the edges fade.
+            RenderSettings.fogStartDistance = Mathf.Max(Mathf.Min(Distance * 1.3f, fogEnd * 0.55f), Mathf.Min(Distance * 1.05f, fogEnd * 0.85f));
+            // The camera draws as far as the fog reaches (the scene was set up for 4 km).
+            Camera.farClipPlane = Mathf.Max(4000f, fogEnd * 1.1f);
+            Camera.nearClipPlane = Mathf.Max(1f, Distance * 0.01f);
 
             // Things on the map keep a readable size at any zoom.
             var unit = Mathf.Clamp(Distance * 0.045f, 4f, 45f);
@@ -392,12 +561,14 @@ namespace Hololoco
                 colour.a = (1 - t) * (GameMap ? 0.8f : 0.7f);
                 rings[i].GetComponent<Renderer>().material.SetColor("_Color", colour);
             }
+            DrawAreas(unit);
             if (route != null)
             {
                 route.widthMultiplier = unit * 0.35f;
                 if (routeDotted) route.textureScale = new Vector2(1f / (2f * route.widthMultiplier), 1f);
             }
 
+            SetZoomForDistance();
             var (mx, my) = MercatorOf(focus);
             var tile = TileOf(mx, my);
             if (tile != centreTile || Time.time >= retryAt)
@@ -466,7 +637,7 @@ namespace Hololoco
                 var before1 = t1.position - t1.deltaPosition;
                 var span = (t0.position - t1.position).magnitude;
                 var spanBefore = (before0 - before1).magnitude;
-                if (spanBefore > 1f) Distance = Mathf.Clamp(Distance * spanBefore / Mathf.Max(span, 1f), 60f, 1200f);
+                if (spanBefore > 1f) Distance = Mathf.Clamp(Distance * spanBefore / Mathf.Max(span, 1f), 60f, MaxDistance);
                 var middle = (t0.deltaPosition + t1.deltaPosition) / 2f;
                 if (spanBefore > 20f)
                 {
@@ -542,7 +713,7 @@ namespace Hololoco
                         // The outer rings are only seen far off and in fog, so they're a quarter of the pixels.
                         var sharp = radius <= SharpRings;
                         if (!ground.ContainsKey(key) || (sharp && !groundSharp[key])) StartCoroutine(LoadGround(key, sharp));
-                        if (ShowBuildings && radius <= BuildingRings && !buildings.ContainsKey(key)) StartCoroutine(LoadBuildings(key));
+                        if (ShowBuildings && Zoom == 16 && radius <= BuildingRings && !buildings.ContainsKey(key)) StartCoroutine(LoadBuildings(key));
                     }
         }
 
@@ -687,6 +858,26 @@ namespace Hololoco
                 }
             ColourRoute();
             if (changed) ReloadGround();
+        }
+
+        /// <summary>
+        /// Level 16 (tiles about 550 m across in Austin, ground to about 2.2 km) up close; 15 (to about
+        /// 4.4 km) past 1,250 m out; 14 (to about 8.8 km) past 2,600 m. It switches back a little closer
+        /// in, so it doesn't flicker at the edge. Buildings only come at 16: farther out they're specks.
+        /// </summary>
+        void SetZoomForDistance()
+        {
+            var want = Zoom switch
+            {
+                16 => Distance > 2600f ? 14 : Distance > 1250f ? 15 : 16,
+                15 => Distance > 2600f ? 14 : Distance < 1100f ? 16 : 15,
+                _ => Distance < 1100f ? 16 : Distance < 2300f ? 15 : 14,
+            };
+            if (want == Zoom) return;
+            Zoom = want;
+            ReloadGround();
+            foreach (var b in buildings.Values) if (b != null) Destroy(b);
+            buildings.Clear();
         }
 
         /// <summary>The ground in another style: its tiles go, and the ones in view download again.</summary>

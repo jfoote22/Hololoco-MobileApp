@@ -954,3 +954,213 @@ TextField.multiline > .unity-base-text-field__input { min-height: 100px; padding
 .redeemed-clock { font-size: 20px; -unity-text-align: middle-center; margin-top: 4px; }
 .redeemed-box .action.primary { background-color: var(--on-accent); color: var(--accent); }
 .redeemed-box .action.secondary { border-color: var(--on-accent); color: var(--on-accent); }
+
+/* ---- Explore (2026-12-09): a mode for finding deals, with scans ------------------ */
+
+/* A glowing frame round the map while exploring. */
+.explore-frame {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    border-width: 4px;
+    border-color: var(--accent);
+    opacity: 0.85;
+}
+
+/* The map's own pins sit quieter while exploring; deals and storefronts stay bright. */
+.exploring .pin-event { display: none; }
+
+.explore-head {
+    position: absolute;
+    top: 34px;
+    left: 16px;
+    right: 76px;
+    flex-direction: row;
+    align-items: center;
+}
+
+.explore-pill {
+    flex-direction: row;
+    align-items: center;
+    height: 44px;
+    padding: 0 6px 0 16px;
+    border-radius: 22px;
+    background-color: var(--accent);
+}
+.explore-pill > .text { color: var(--on-accent); font-size: 14px; -unity-font-style: bold; }
+.explore-done {
+    margin-left: 10px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 16px;
+    background-color: rgba(255, 255, 255, 0.22);
+    color: var(--on-accent);
+    font-size: 13px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.explore-recenter { position: absolute; top: 32px; right: 16px; }
+
+/* Running scans, top left: a dot in the scan's colour, its name and the time left. */
+.scan-chips { position: absolute; top: 90px; left: 16px; }
+.scan-chip {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 6px;
+    padding: 4px 12px 4px 4px;
+    border-radius: 16px;
+    background-color: var(--surface);
+    border-width: 1px;
+    border-color: var(--card-line);
+}
+.scan-chip > .text { font-size: 12px; -unity-font-style: bold; }
+.scan-dot { width: 20px; height: 20px; border-radius: 10px; margin-right: 6px; }
+.scan-deal { background-color: var(--accent); }
+.scan-fore { background-color: var(--warm); }
+.scan-secret { background-color: var(--rare); }
+.scan-deep { background-color: var(--uncommon); }
+
+/* Where the ring is, under it. */
+.aim-label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 3px 10px;
+    border-radius: 12px;
+    background-color: var(--accent);
+    color: var(--on-accent);
+    font-size: 12px;
+    -unity-font-style: bold;
+}
+.aim-label.over { background-color: var(--warm); }
+
+/* The sheet of scans and tools above the bar. */
+.explore-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: var(--nav-clear);
+    padding: 14px 0 14px 0;
+    background-color: var(--surface);
+    border-top-left-radius: var(--radius-sheet);
+    border-top-right-radius: var(--radius-sheet);
+    border-top-width: 1px;
+    border-color: var(--card-line);
+}
+.explore-row { flex-direction: row; align-items: center; padding: 0 16px; }
+.explore-where { font-size: 19px; -unity-font-style: bold; flex-grow: 1; flex-shrink: 1; }
+.explore-space { font-size: 12px; color: var(--muted); -unity-font-style: bold; }
+.scan-row { height: 118px; margin-top: 10px; }
+.scan-row .unity-scroll-view__content-container { flex-direction: row; padding-left: 16px; padding-right: 8px; }
+.scan-card {
+    width: 128px;
+    height: 112px;
+    margin-right: 8px;
+    padding: 9px 10px;
+    border-radius: var(--radius-tile);
+    border-width: 2px;
+    border-color: var(--card-line);
+    background-color: var(--surface);
+}
+.scan-card.selected { border-color: var(--accent); background-color: var(--accent-soft); }
+.scan-card.blocked { opacity: 0.55; }
+.scan-card > .chip { align-self: flex-start; font-size: 11px; }
+.scan-card .scan-name { font-size: 14px; -unity-font-style: bold; margin-top: 4px; }
+.scan-card .scan-spec { font-size: 12px; color: var(--muted); -unity-font-style: bold; }
+.scan-card .scan-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.scan-card .scan-note.warm { color: var(--warm); }
+.scan-card .scan-note.danger { color: var(--danger); }
+.explore-desc { padding: 0 16px; margin-top: 8px; min-height: 36px; font-size: 13px; color: var(--muted); }
+.explore-fire { margin: 8px 16px 0 16px; }
+.explore-tools { flex-direction: row; align-items: center; padding: 0 16px; margin-top: 8px; }
+.explore-tools > .action { flex-grow: 1; flex-basis: 0; margin-left: 8px; min-height: 40px; font-size: 13px; }
+.explore-tools > .text { font-size: 12px; color: var(--muted); -unity-font-style: bold; }
+.explore-waiting { margin: 8px 16px 0 16px; }
+
+/* Storefronts and Watch eyes on the map, placed like pins (anchored at their middle). */
+.markers { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.shop-marker {
+    position: absolute;
+    left: 0;
+    top: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 3px 10px 3px 3px;
+    border-radius: 14px;
+    background-color: var(--surface);
+    border-width: 1px;
+    border-color: var(--card-line);
+}
+.shop-icon { width: 24px; height: 24px; border-radius: 12px; background-color: var(--ink); color: var(--surface); align-items: center; justify-content: center; }
+.shop-marker > .text { margin-left: 6px; font-size: 12px; -unity-font-style: bold; }
+.eye-marker {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    border-width: 2px;
+    border-color: var(--ink);
+    background-color: var(--surface);
+    color: var(--ink);
+    align-items: center;
+    justify-content: center;
+}
+.eye-marker.open { background-color: var(--rare); color: var(--on-rare); }
+
+/* Pins a scan shows: secret ones glow gold; ones that open later are faded with when. */
+.pin-secret .pin-disc { border-color: var(--rare); border-width: 4px; }
+.pin-upcoming { opacity: 0.6; }
+.pin-upcoming .pin-disc { border-color: var(--warm); background-color: var(--warm-soft); color: var(--warm); }
+.pin-upcoming .pin-tail { background-color: var(--warm); }
+.pin-when {
+    position: absolute;
+    top: 66px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    background-color: var(--warm-soft);
+    color: var(--warm);
+    font-size: 11px;
+    -unity-font-style: bold;
+}
+
+/* The Explore button glows while exploring. */
+.exploring .scan-disc { border-color: var(--accent-soft); }
+
+/* The Explore sheet's handle and top line: drag down for more map, up or tap for all of it. */
+.explore-grab { padding-bottom: 4px; }
+.explore-grab > .handle { margin-bottom: 10px; }
+/* On the map, running scans are one pill under the filters; tap it for Explore. */
+.scan-chips.on-map { top: 146px; }
+.with-subfilters .scan-chips.on-map { top: 198px; }
+.routing .scan-chips.on-map { display: none; }
+.scan-more { font-size: 12px; color: var(--muted); margin-left: 6px; }
+
+/* The Explore sheet's levels. Middle: the scan cards at two-thirds size, the button and the tools. */
+.explore-sheet.level-mid .explore-full-only { display: none; }
+.explore-sheet.level-mid .scan-row { height: 80px; margin-top: 2px; }
+.explore-sheet.level-mid .scan-card { width: 86px; height: 75px; padding: 6px 7px; margin-right: 6px; }
+.explore-sheet.level-mid .scan-card > .chip { font-size: 9px; padding: 1px 5px; }
+.explore-sheet.level-mid .scan-card .scan-name { font-size: 12px; margin-top: 2px; }
+.explore-sheet.level-mid .scan-card .scan-spec { font-size: 10px; }
+.explore-sheet.level-mid .scan-card .scan-note { display: none; }
+/* Lowest: only the handle, a bar snug on the bottom bar. */
+.explore-sheet.level-low { padding: 8px 0 8px 0; }
+.explore-sheet.level-low .explore-full-only { display: none; }
+.explore-sheet.level-low .explore-body { display: none; }
+.explore-sheet.level-low .explore-grab > .handle { margin-bottom: 0; }
+.explore-grab { min-height: 28px; }
+
+/* The Explore sheet sits right on the bottom bar (86 px tall; the soft-night bar floats, so it keeps its gap). */
+.explore-sheet { bottom: 85px; }
+.skin-soft-night .explore-sheet { bottom: var(--nav-clear); }
+.explore-sheet.level-mid .scan-card { width: 100px; }
+.scan-card .scan-spec { white-space: nowrap; }
+
+/* The middle level shows just the scan cards; tapping one lifts it to show the Scan button and tools. */
+.explore-sheet.level-mid .explore-action { display: none; }
+.explore-sheet.level-mid.mid-open .explore-action { display: flex; }

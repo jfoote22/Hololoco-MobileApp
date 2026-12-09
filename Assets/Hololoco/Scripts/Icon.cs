@@ -22,6 +22,13 @@ namespace Hololoco
             ["me"] = new[] { "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z M4.5 20.5a7.5 7.5 0 0 1 15 0" },
             ["scan"] = new[] { "M4 8V5h3 M17 5h3v3 M20 16v3h-3 M7 19H4v-3 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0" },
             ["compass"] = new[] { "F:M12 3 16 13l-4-2-4 2 4-10Z", "M12 15v5" },
+            // Explore: a radar, rings and a sweep.
+            ["explore"] = new[] { "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0 M12 12l6.4-6.4" },
+            // A Watch eye, open and shut.
+            ["eye"] = new[] { "M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0" },
+            ["eye-shut"] = new[] { "M3 11c2.5 3 5.5 4.5 9 4.5s6.5-1.5 9-4.5 M7 14.5 5.5 17 M12 15.5V18 M17 14.5l1.5 2.5" },
+            // A storefront.
+            ["shop"] = new[] { "M4 10v10h16V10 M3 10l2-6h14l2 6Z M10 20v-5h4v5" },
             ["recenter"] = new[] { "M12 3v3 M12 18v3 M3 12h3 M18 12h3 M18 12a6 6 0 1 1-12 0 6 6 0 1 1 12 0" },
             ["plus"] = new[] { "M12 5v14 M5 12h14" },
             ["chevron"] = new[] { "M9 6l6 6-6 6" },

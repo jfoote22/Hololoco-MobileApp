@@ -123,26 +123,47 @@ namespace Hololoco
             PlayerPrefs.Save();
         }
 
-        /// <summary>The access token, refreshed a minute before it runs out. Null when signed out.</summary>
+        /// <summary>The refresh under way, shared by every call that needs a new token meanwhile.</summary>
+        static Task<bool> refreshing;
+
+        /// <summary>
+        /// The access token, refreshed a minute before it runs out. Null when signed out. Calls made
+        /// at once (the app asks for several things as it opens) wait for one refresh: refreshing
+        /// with the same token several times over left them all stuck (seen 2026-12-09).
+        /// </summary>
         static async Task<string> AccessToken()
         {
             if (!SignedIn) return null;
             long.TryParse(PlayerPrefs.GetString(ExpiresKey, "0"), out var expires);
             if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > expires - 60)
             {
-                try
-                {
-                    Store(await Send("POST", "/auth/v1/token?grant_type=refresh_token",
-                        new JObject { ["refresh_token"] = PlayerPrefs.GetString(RefreshKey) }, false));
-                }
-                catch (HololocoError e) when (e.Code != "offline")
-                {
-                    // The refresh token was revoked or expired: sign in again.
-                    SignOut();
-                    return null;
-                }
+                refreshing ??= Refresh();
+                var ok = await refreshing;
+                refreshing = null;
+                if (!ok) return null;
             }
             return PlayerPrefs.GetString(AccessKey);
+        }
+
+        static async Task<bool> Refresh()
+        {
+            try
+            {
+                Store(await Send("POST", "/auth/v1/token?grant_type=refresh_token",
+                    new JObject { ["refresh_token"] = PlayerPrefs.GetString(RefreshKey) }, false));
+                return true;
+            }
+            catch (HololocoError e) when (e.Code != "offline")
+            {
+                // The refresh token was revoked or expired: sign in again.
+                SignOut();
+                return false;
+            }
+            catch (HololocoError)
+            {
+                // Offline: keep the old token and let the call say so.
+                return true;
+            }
         }
 
         static async Task<JToken> Send(string method, string path, JToken body, bool asPlayer)

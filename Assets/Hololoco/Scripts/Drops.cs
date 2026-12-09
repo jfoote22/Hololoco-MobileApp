@@ -44,6 +44,15 @@ namespace Hololoco
         /// <summary>For an item someone left on the map (app_nearby's items): its inventory id. Null for a drop.</summary>
         public string ItemId;
         public bool Loose => ItemId != null;
+        /// <summary>From app_nearby's scanned list: a deal beyond sight that one of your scans shows.</summary>
+        public bool Scanned;
+        /// <summary>From app_nearby's upcoming list (a Foresight or Deep scan): when it opens. Null for anything open.</summary>
+        public DateTime? OpensAt;
+        public bool Upcoming => OpensAt != null;
+        /// <summary>A secret offer: only explorers with a Secret sight or Deep scan see it, or someone standing at it.</summary>
+        public bool Secret;
+        /// <summary>A drop that gives a scan when collected ("Foresight scan · 4 km · 60 min"), or null.</summary>
+        public string ScanPickup;
 
         /// <summary>
         /// An item left on the map, from app_nearby's items: the drop it came from, at the
@@ -118,6 +127,11 @@ namespace Hololoco
                 Far = (bool?)j["far"] ?? false,
                 Audience = (string)j["audience"] ?? "everyone",
                 Friend = (bool?)j["friend"] ?? false,
+                Scanned = (bool?)j["scanned"] ?? false,
+                OpensAt = j["opensAt"] is JToken opens && opens.Type == JTokenType.Date ? (DateTime?)opens.Value<DateTime>().ToUniversalTime()
+                    : j["opensAt"] is JToken text && text.Type == JTokenType.String && DateTime.TryParse((string)text, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null,
+                Secret = offer != null && offer.Type == JTokenType.Object && ((bool?)offer["secret"] ?? false),
+                ScanPickup = j["scanPickup"] is JObject pick ? Words.Scan((string)pick["kind"], (int?)pick["sizeM"] ?? 500, (int?)pick["minutes"] ?? 5) : null,
                 // A collectible has a rarity too: its pin, card and look show it.
             }.WithCollectibleRarity();
         }
@@ -204,6 +218,22 @@ namespace Hololoco
 
     public static class Words
     {
+        /// <summary>"Deal scan", "Foresight scan", "Secret sight scan", "Deep scan".</summary>
+        public static string ScanName(string kind) => kind switch
+        {
+            "fore" => "Foresight scan",
+            "secret" => "Secret sight scan",
+            "deep" => "Deep scan",
+            _ => "Deal scan",
+        };
+
+        /// <summary>"1.5 km · 15 min".</summary>
+        public static string ScanSpec(int sizeM, int minutes) =>
+            (sizeM >= 1000 ? $"{sizeM / 1000f:0.#} km" : $"{sizeM} m") + $" · {minutes} min";
+
+        /// <summary>"Deal scan · 1.5 km · 15 min".</summary>
+        public static string Scan(string kind, int sizeM, int minutes) => $"{ScanName(kind)} · {ScanSpec(sizeM, minutes)}";
+
         /// <summary>"Ultra rare", "Legendary", "Common"…</summary>
         public static string Rarity(string rarity) => rarity switch
         {
@@ -343,6 +373,13 @@ namespace Hololoco
                 "handle_taken" => "Someone already has that name.",
                 "bad_location" => "Your location isn't available.",
                 "bag_full" => "Your bag's spaces for offers are full. Redeem one, or drop one on the map, to make room.",
+                "around_you_only" => "That scan only works around you. Bring the ring back to your dot.",
+                "scan_too_far" => "That's too far to scan. Scans reach across the city, about 30 miles.",
+                "limit_scans" => "Five scans are running already. Wait for one to end.",
+                "scan_expired" => "That free scan was for yesterday. Today's is in Explore.",
+                "not_a_scan" => "That isn't a scan.",
+                "limit_eyes" => "All three of your watchers are out. Take one back to place it somewhere else.",
+                "secret_stop" => "That's a secret offer, so it can't go in a quest you make.",
                 "their_bag_full" => "Their bag is full, so the trade can't happen yet.",
                 "all_collected" => "Every copy has been collected. That one's gone for good.",
                 "events_full" => "Your events are full. Take ones that are over off your list to make room.",

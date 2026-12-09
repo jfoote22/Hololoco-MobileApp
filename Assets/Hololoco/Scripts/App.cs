@@ -41,7 +41,7 @@ using UnityEngine.XR.ARFoundation;
 
 namespace Hololoco
 {
-    public class App : MonoBehaviour
+    public partial class App : MonoBehaviour
     {
         public UIDocument Document;
         public Location Location;
@@ -191,6 +191,7 @@ namespace Hololoco
             pinLayer = Div("pins");
             pinLayer.pickingMode = PickingMode.Ignore;
             root.Add(pinLayer);
+            BuildMarkers();
 
             // Top: your level (opens Me), how much is nearby, and a compass that points the map north.
             top = Div("top");
@@ -364,9 +365,11 @@ namespace Hololoco
             page.Add(pageScroll);
             root.Add(page);
 
-            // The bottom bar: Events (or Map, from the Events list), Quests, Scan, Bag, Me.
+            BuildExplore();
+
+            // The bottom bar: Events (or Map, from the Events list), Quests, Explore, Bag, Me.
             nav = Div("nav");
-            foreach (var (id, icon, label) in new[] { ("map", "map", "Map"), ("quests", "quests", "Quests"), ("scan", "scan", "Scan"), ("bag", "bag", "Bag"), ("me", "me", "Me") })
+            foreach (var (id, icon, label) in new[] { ("map", "map", "Map"), ("quests", "quests", "Quests"), ("scan", "explore", "Explore"), ("bag", "bag", "Bag"), ("me", "me", "Me") })
             {
                 var item = Div("nav-item");
                 item.name = id;
@@ -375,7 +378,7 @@ namespace Hololoco
                     item.AddToClassList("nav-scan");
                     var disc = Div("scan-disc");
                     disc.pickingMode = PickingMode.Ignore;
-                    disc.Add(new Icon("scan", 28));
+                    disc.Add(new Icon("explore", 28));
                     item.Add(disc);
                 }
                 else
@@ -466,17 +469,22 @@ namespace Hololoco
             var cardOpen = card.style.display == DisplayStyle.Flex;
             var mapClear = onMap && panel == null && !placing;
             var routing = routeTo != null;
-            Show(top, mapClear);
-            Show(filters, mapClear && !routing);
-            Show(eventFilters, mapClear && !routing && pinFilter == "events");
-            Show(questFilters, mapClear && !routing && pinFilter == "quests");
-            root.EnableInClassList("with-subfilters", mapClear && !routing && (pinFilter == "events" || pinFilter == "quests"));
+            var exploreClear = mapClear && exploring;
+            Show(exploreFrame, exploreClear);
+            Show(exploreHead, exploreClear);
+            Show(exploreSheet, exploreClear && !cardOpen);
+            Show(scanChips, mapClear && !routing);
+            Show(top, mapClear && !exploring);
+            Show(filters, mapClear && !routing && !exploring);
+            Show(eventFilters, mapClear && !routing && !exploring && pinFilter == "events");
+            Show(questFilters, mapClear && !routing && !exploring && pinFilter == "quests");
+            root.EnableInClassList("with-subfilters", mapClear && !routing && !exploring && (pinFilter == "events" || pinFilter == "quests"));
             root.EnableInClassList("routing", mapClear && routing);
             Show(routeTurn, mapClear && routing);
             Show(routeBar, mapClear && routing && !cardOpen);
             Show(pinLayer, mapClear || (onMap && placing));
             Show(tools, mapClear && !cardOpen);
-            Show(nearbyStrip, mapClear && !cardOpen && !routing && showStrip && nearbyStrip.childCount > 0);
+            Show(nearbyStrip, mapClear && !cardOpen && !routing && !exploring && showStrip && nearbyStrip.childCount > 0);
             Show(page, onMap && panel != null);
             Show(nav, onMap && !cardOpen && !placing);
             Show(arUi, !onMap);
@@ -487,6 +495,8 @@ namespace Hololoco
 
         void NavTapped(string id)
         {
+            // Any other button leaves Explore first.
+            if (exploring && id != "scan") ExitExplore();
             switch (id)
             {
                 case "map":
@@ -501,7 +511,9 @@ namespace Hololoco
                     OpenPanel(QuestsNext());
                     break;
                 case "scan":
-                    Scan();
+                    // Explore: a mode for finding deals with scans. AR (the old Scan) is one of its tools.
+                    CloseCard();
+                    ToggleExplore();
                     break;
                 default:
                     OpenPanel(id);
@@ -878,6 +890,7 @@ namespace Hololoco
             if (mode == Mode.Map && card.style.display == DisplayStyle.Flex && selectedDrop != null) RenderCardDistance();
             if (routeTo != null) UpdateDirections();
             if (mode == Mode.Map && panel == null) PlacePins();
+            UpdateExplore();
             if (mode == Mode.Map) UpdateSheet();
             UpdateDragToClose();
             if (mode == Mode.Map) UpdateLookHeight();
@@ -975,6 +988,14 @@ namespace Hololoco
                 pin.userData = label;
                 if (here.All(d => d.Mine)) pin.AddToClassList("mine");
                 if (first.Found != null) pin.AddToClassList("pin-event");
+                if (first.Secret) pin.AddToClassList("pin-secret");
+                if (here.All(d => d.Upcoming))
+                {
+                    pin.AddToClassList("pin-upcoming");
+                    var when = Text(OpensWords(first), "pin-when");
+                    when.pickingMode = PickingMode.Ignore;
+                    pin.Add(when);
+                }
                 var words = Text(label, "pin-label strong one-line");
                 words.pickingMode = PickingMode.Ignore;
                 pin.Add(words);
@@ -1361,6 +1382,12 @@ namespace Hololoco
             Map.LookHeight = float.IsNaN(top) || float.IsNaN(bottom) || bottom - top < 80f
                 ? 0.5f
                 : Mathf.Clamp(1f - ((top + bottom) / 2f + 30f) / height, 0.3f, 0.8f);
+            // Exploring, you sit in the middle of the map above the Explore sheet.
+            var sheetTop = exploreSheet != null && exploreSheet.style.display == DisplayStyle.Flex ? exploreSheet.worldBound.yMin : float.NaN;
+            var headBottom = exploreHead != null ? exploreHead.worldBound.yMax : float.NaN;
+            Map.FollowHeight = exploring && !float.IsNaN(sheetTop) && !float.IsNaN(headBottom) && sheetTop - headBottom > 80f
+                ? Mathf.Clamp(1f - (headBottom + sheetTop) / 2f / height, 0.4f, 0.85f)
+                : 0.5f;
         }
 
         /// <summary>
@@ -1409,6 +1436,7 @@ namespace Hololoco
                 afar = (result["far"] as JArray ?? new JArray()).Select(DropInfo.From).ToList();
                 if (result["social"] is JObject social) SetSocial((int?)social["requests"] ?? 0, (int?)social["unread"] ?? 0);
                 nearbyQuests = result["quests"] as JArray ?? new JArray();
+                TakeNearbyScans(result);
                 Map.SightRadius = (float?)result["radius"] ?? Map.SightRadius;
                 if (result["player"] is JObject p) SetPlayer(p);
                 ApplyFilter();
@@ -1457,6 +1485,7 @@ namespace Hololoco
             MarkFilter();
             CloseCard();
             ApplyFilter();
+            SyncMarkers();
         }
 
         void MarkFilter()
@@ -1487,7 +1516,8 @@ namespace Hololoco
         {
             var ids = new HashSet<string>(nearby.Select(d => d.Id));
             var all = nearby.ToList();
-            foreach (var d in afar.Concat(aroundTown))
+            // Deals a running scan shows beyond sight, and ones that open soon (Foresight).
+            foreach (var d in afar.Concat(aroundTown).Concat(scanned).Concat(upcoming))
                 if (ids.Add(d.Id)) all.Add(d);
             if (located != null && ids.Add(located.Id)) all.Add(located);
             return all;
@@ -1502,7 +1532,11 @@ namespace Hololoco
 
         bool InReach(DropInfo d) => eventWithin <= 0f || Metres(d) <= eventWithin;
 
-        bool Passes(DropInfo d) => pinFilter switch
+        bool Passes(DropInfo d) => exploring
+            // Explore is for deals: offers only, and no events.
+            ? d.Type == "offer" && d.Found == null && !d.Loose
+            : d.Upcoming ? pinFilter is "all" or "business"
+            : pinFilter switch
         {
             "business" => d.Found == null && !d.Loose && d.OwnerKind == "business",
             // Pins from your friends, and pins you left for them.
@@ -1619,7 +1653,8 @@ namespace Hololoco
                 testMode = tester && ((bool?)p["testMode"] ?? false);
             }
             var level = (int?)p["level"] ?? 1;
-            levelText.text = $"Level {level}";
+            var streak = (int?)p["streakDays"] ?? 0;
+            levelText.text = streak > 1 ? $"Level {level} · Day {streak} streak" : $"Level {level}";
             levelFill.style.width = Length.Percent(LevelProgress() * 100f);
             avatarLetter.text = Initial();
             Map.SightRadius = (float?)p["sightMetres"] ?? Map.SightRadius;
@@ -1864,7 +1899,16 @@ namespace Hololoco
             lastClose = close;
             var buttons = card.Q("buttons");
             buttons.Clear();
-            if (drop.Found != null)
+            if (drop.Upcoming)
+            {
+                // A deal that opens later (a Foresight scan found it): when, and the way there.
+                buttons.Add(Notice("clock", $"{OpensWords(drop)}. Come back then to collect it.", "warm"));
+                var way = Div("buttons tight mt-8");
+                way.Add(Action("Walk there", () => Directions(drop, "walk"), "secondary"));
+                way.Add(Action("Drive there", () => Directions(drop, "drive"), "secondary"));
+                buttons.Add(way);
+            }
+            else if (drop.Found != null)
             {
                 EventButtons(buttons, drop);
                 // Directions in the phone's maps app, and the event's own page (or where to get tickets).
@@ -2409,7 +2453,7 @@ namespace Hololoco
         /// Whether this can go in your bag from AR: a capture (again, if you threw it away), an
         /// item left on the map, or your own message or object picked back up.
         /// </summary>
-        static bool CanTake(DropInfo d) => d != null && (d.Loose || (d.Mine && !d.OwnStop ? TakesBack(d) : !(d.Captured && d.QuestName == null)));
+        static bool CanTake(DropInfo d) => d != null && !d.Upcoming && (d.Loose || (d.Mine && !d.OwnStop ? TakesBack(d) : !(d.Captured && d.QuestName == null)));
 
         /// <summary>Your own drop that can come back off the map; offers and quest or event stops are run from the website.</summary>
         static bool TakesBack(DropInfo d) => d.Mine && !d.Loose && d.Type != "offer" && d.QuestName == null && !d.EventStop && d.Trail == null;
@@ -3636,6 +3680,8 @@ namespace Hololoco
             : ShelfOf(item) switch
             {
                 "offers" => (string)item["status"] == "dropped" ? "redeemed" : "offers",
+                // Scans share the offers' spaces, so they sit with them.
+                "scans" => (string)item["status"] == "dropped" ? "redeemed" : "offers",
                 "events" => "events",
                 _ => "collectibles",
             };
@@ -3669,11 +3715,11 @@ namespace Hololoco
             var tile = Div("tile");
             var inner = Div("tile-inner");
             var art = Div("tile-art " + RarityClass("thumb", kind, rarity));
-            var icon = new Icon(Icon.For(kind, (string)drop.At("objectId")), 48);
+            var icon = new Icon(kind == "scan" ? "explore" : Icon.For(kind, (string)drop.At("objectId")), 48);
             art.Add(icon);
-            // Everything but redeemed coupons turns on its turntable once its model is in; the
-            // icon shows until then (and stays if the model can't load).
-            if (TabOf(item) is "offers" or "collectibles" or "awards")
+            // Everything but redeemed coupons (and scans, which have no model) turns on its turntable
+            // once its model is in; the icon shows until then (and stays if the model can't load).
+            if (kind != "scan" && TabOf(item) is "offers" or "collectibles" or "awards")
                 Preview.TileFor((string)item["id"], drop, art, picture =>
                 {
                     art.style.backgroundImage = new StyleBackground(Background.FromRenderTexture(picture));
@@ -3688,6 +3734,7 @@ namespace Hololoco
                 : ladder != null ? $"Visit {(int?)ladder["step"] ?? 2} of {(int?)ladder["of"] ?? 4}"
                 : renew != null ? ((int?)renew["of"] is int uses ? $"Use {(int?)renew["use"] ?? 2} of {uses}" : "Comes back daily")
                 : drop.At("award") is JObject ? "Award"
+                : kind == "scan" ? (rarity == "epic" ? "Epic" : Words.Rarity(rarity))
                 : kind == "offer" || drop.At("collectible") is JObject ? Words.Rarity(rarity)
                 : ShelfOf(item) == "events" ? "Event" : kind == "message" ? "Message" : "3D object",
                 "tile-badge " + RarityClass("chip", kind, rarity));
@@ -3696,7 +3743,8 @@ namespace Hololoco
             if (copy != null) art.Add(Text(copy, "tile-copy strong"));
             inner.Add(art);
             inner.Add(Text((string)item["title"], "strong tile-name"));
-            inner.Add(Text((string)drop.At("owner").At("name") ?? "", "muted small tile-sub one-line"));
+            inner.Add(Text(kind == "scan" ? Words.ScanSpec(SizeOf(item), MinutesOf(item)) + ((string)item["source"] == "daily" ? " · today" : "")
+                : (string)drop.At("owner").At("name") ?? "", "muted small tile-sub one-line"));
             tile.Add(inner);
             tile.AddManipulator(new Clickable(() => ShowItem(item)));
             return tile;
@@ -3705,6 +3753,11 @@ namespace Hololoco
         /// <summary>One item from the bag, turning in 3D, with what you can do with it.</summary>
         void ShowItem(JToken item)
         {
+            if ((string)item["kind"] == "scan")
+            {
+                ShowScanItem(item);
+                return;
+            }
             var box = Overlay("at-bottom");
             var overlay = box.parent;
             void Close()
