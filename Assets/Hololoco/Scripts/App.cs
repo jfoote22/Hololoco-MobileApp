@@ -3681,10 +3681,12 @@ namespace Hololoco
                     icon.style.display = DisplayStyle.None;
                 });
             var ladder = drop.At("ladder") as JObject;
+            var renew = drop.At("renew") as JObject;
             var badge = Text(status == "redeemed" ? "Redeemed" : status == "dropped" ? "On the map"
                 : (string)item["passOn"] == "give" ? "For a friend"
                 : (string)item["passOn"] == "use" ? "First visit"
                 : ladder != null ? $"Visit {(int?)ladder["step"] ?? 2} of {(int?)ladder["of"] ?? 4}"
+                : renew != null ? ((int?)renew["of"] is int uses ? $"Use {(int?)renew["use"] ?? 2} of {uses}" : "Comes back daily")
                 : drop.At("award") is JObject ? "Award"
                 : kind == "offer" || drop.At("collectible") is JObject ? Words.Rarity(rarity)
                 : ShelfOf(item) == "events" ? "Event" : kind == "message" ? "Message" : "3D object",
@@ -4284,6 +4286,16 @@ namespace Hololoco
                         ? $"Visit {step} of {of} at {business}: you're a regular, so using it brings another."
                         : $"Visit {step} of {of} at {business}: the last one on the ladder.";
             }
+            // An epic coupon that came back after being used: which use this is, and until when.
+            if (item["drop"].At("renew") is JObject renew)
+            {
+                var use = (int?)renew["use"] ?? 2;
+                var of = (int?)renew["of"];
+                var until = Missing(renew["until"]) ? (DateTime?)null : ((DateTime)renew["until"]).ToLocalTime();
+                yield return (of is int total ? $"Use {use} of {total} at {business}" : $"Use {use} at {business}")
+                    + (until is DateTime end ? $", until {end.ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)}" : "")
+                    + ". Each time you use it, it comes back for your next visit.";
+            }
             if (!Missing(item["validUntil"]))
                 yield return $"Good until {((DateTime)item["validUntil"]).ToLocalTime().ToString("MMM d", System.Globalization.CultureInfo.InvariantCulture)}";
         }
@@ -4384,6 +4396,8 @@ namespace Hololoco
                 : $"Visit {visit}.", "strong center mt-16"));
             if (r["next"] is JObject next)
                 box.Add(Text($"Next time: {(string)next["drop"].At("offer").At("savings") ?? (string)next["title"]}. It's in your bag.", "center mt-4"));
+            if (r["renewed"] is JObject)
+                box.Add(Text("It comes back: use it again on your next visit, from tomorrow. It's in your bag.", "center mt-4"));
             var passOns = r["passOns"] as JArray;
             if (passOns?.Count > 0)
                 box.Add(Text("You got a pass-on coupon for a friend who's never been.", "center mt-4"));
