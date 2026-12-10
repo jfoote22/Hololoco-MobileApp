@@ -87,10 +87,22 @@ namespace Hololoco
         bool hasPlayer;
         Transform avatar, pointer;
         readonly List<Transform> rings = new();
-        readonly Dictionary<(int, int), GameObject> ground = new();
+        /// <summary>Ground tiles by (zoom level, x, y): level 16 around you always, 15 and 14 farther out when zoomed out.</summary>
+        readonly Dictionary<(int z, int x, int y), GameObject> ground = new();
         readonly Dictionary<(int, int), GameObject> buildings = new();
         /// <summary>Whether each ground tile is (or is being fetched) at full resolution.</summary>
-        readonly Dictionary<(int, int), bool> groundSharp = new();
+        readonly Dictionary<(int z, int x, int y), bool> groundSharp = new();
+        /// <summary>When each coarse level stopped being needed (zoomed back in); it's dropped a while later.</summary>
+        readonly Dictionary<int, float> levelLeftAt = new();
+        /// <summary>The level the rings were last loaded for, so a change loads the new rings.</summary>
+        int loadedZoom = 16;
+        /// <summary>How far the buildings have risen: 0 flat (zoomed out), 1 standing.</summary>
+        float buildingsRise = 0f;
+        /// <summary>Each map style's land colour, taken from its tiles: the background and fog, in place of black.</summary>
+        readonly Dictionary<string, Color> landColours = new();
+        /// <summary>How fast the camera's spot moves (m/s, smoothed): detailed tiles wait while it flies past.</summary>
+        float focusSpeed;
+        Vector3 lastFocus;
         /// <summary>
         /// Rings of tiles around the one the camera looks at. Ground: 9 x 9 tiles (about 4.8 km
         /// across in Austin), sharp in the middle 5 x 5. Buildings: the middle 5 x 5.
@@ -144,17 +156,17 @@ namespace Hololoco
 
         (double, double) MercatorOf(Vector3 world) => (originX + world.x / scale, originY + world.z / scale);
 
-        (int, int) TileOf(double mx, double my)
+        (int, int) TileOf(double mx, double my, int z)
         {
-            var n = 1 << Zoom;
+            var n = 1 << z;
             var x = (int)Math.Floor((mx + Math.PI * EarthRadius) / (2 * Math.PI * EarthRadius) * n);
             var y = (int)Math.Floor((Math.PI * EarthRadius - my) / (2 * Math.PI * EarthRadius) * n);
             return (x, y);
         }
 
-        (double minX, double minY, double size) TileBounds(int x, int y)
+        (double minX, double minY, double size) TileBounds(int x, int y, int z)
         {
-            var size = 2 * Math.PI * EarthRadius / (1 << Zoom);
+            var size = 2 * Math.PI * EarthRadius / (1 << z);
             var minX = -Math.PI * EarthRadius + x * size;
             var maxY = Math.PI * EarthRadius - y * size;
             return (minX, maxY - size, size);
@@ -569,11 +581,20 @@ namespace Hololoco
             }
 
             SetZoomForDistance();
+            RiseBuildings();
             var (mx, my) = MercatorOf(focus);
-            var tile = TileOf(mx, my);
-            if (tile != centreTile || Time.time >= retryAt)
+            var tile = TileOf(mx, my, 16);
+            // While the camera flies somewhere far (a glide, a fling), only the blurry base map loads;
+            // the detailed tiles start once it slows down where it's going.
+            var dt = Mathf.Max(Time.deltaTime, 0.001f);
+            focusSpeed = Mathf.Lerp(focusSpeed, (focus - lastFocus).magnitude / dt, 0.2f);
+            lastFocus = focus;
+            var flying = focusSpeed > Mathf.Max(Distance * 1.2f, 400f);
+            if (flying) LoadBase(mx, my);
+            else if (tile != centreTile || Zoom != loadedZoom || Time.time >= retryAt || DropDue())
             {
                 centreTile = tile;
+                loadedZoom = Zoom;
                 retryAt = float.MaxValue;
                 LoadAround(tile);
             }
@@ -590,16 +611,28 @@ namespace Hololoco
 
         void HandleGestures()
         {
-            if (Input.touchCount == 0) return;
+            var count = Input.touchCount;
+            var started = count > 0 && lastTouchCount == 0;
+            lastTouchCount = count;
+            if (count == 0)
+            {
+                Coast();
+                return;
+            }
             var t0 = Input.GetTouch(0);
-            if (t0.phase == TouchPhase.Began && Input.touchCount == 1)
+            // A new gesture whenever the first finger (or two at once) goes down: whether it's on the
+            // app's buttons is decided fresh each time. Two fingers count as on the buttons only if
+            // both are (one finger on a card while pinching still zooms the map).
+            if (started || (t0.phase == TouchPhase.Began && count == 1))
             {
                 gestureStart = t0.position;
                 gestureStartTime = Time.time;
-                gestureOnUi = IsOverUi(t0.position);
-                gestureSwipes = gestureOnUi && SwipesOverUi(t0.position);
+                gestureOnUi = IsOverUi(t0.position) && (count < 2 || IsOverUi(Input.GetTouch(1).position));
+                gestureSwipes = count == 1 && gestureOnUi && SwipesOverUi(t0.position);
                 twoFingers = false;
                 moved = false;
+                flingVelocity = Vector2.zero; // a finger on the map stops a coasting map
+                panVelocity = Vector2.zero;
                 if (!gestureOnUi) gliding = false; // a finger on the map takes over from a glide
             }
             if (Input.touchCount > 1) twoFingers = true;
@@ -625,7 +658,13 @@ namespace Hololoco
                 {
                     moved = true;
                     Pan(t0.deltaPosition);
+                    // How fast the finger moves (pixels a second), for the coast after it lets go.
+                    panVelocity = Vector2.Lerp(panVelocity, t0.deltaPosition / Mathf.Max(Time.deltaTime, 0.001f), 0.5f);
                 }
+                else if (t0.phase == TouchPhase.Stationary) panVelocity = Vector2.Lerp(panVelocity, Vector2.zero, 0.5f);
+                // Let go while moving: the map keeps going and slows down (the slingshot).
+                if (t0.phase == TouchPhase.Ended && moved && !twoFingers && panVelocity.magnitude > 300f)
+                    flingVelocity = Vector2.ClampMagnitude(panVelocity, Screen.height * 6f);
             }
             else if (Input.touchCount == 2)
             {
@@ -646,6 +685,28 @@ namespace Hololoco
                     Tilt(middle.y);
                 }
             }
+        }
+
+        int lastTouchCount;
+        Vector2 panVelocity, flingVelocity;
+
+        /// <summary>After a flick the map coasts on, slowing down over about a second.</summary>
+        void Coast()
+        {
+            if (flingVelocity.sqrMagnitude < 400f)
+            {
+                flingVelocity = Vector2.zero;
+                return;
+            }
+            Pan(flingVelocity * Time.deltaTime);
+            flingVelocity *= Mathf.Exp(-2.2f * Time.deltaTime);
+        }
+
+        /// <summary>The buildings sink, then rise up again: coming back to the map on you.</summary>
+        public void RaiseBuildings()
+        {
+            buildingsRise = 0f;
+            foreach (var b in buildings.Values) if (b != null) PlaceBuilding(b);
         }
 
         static float Angle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
@@ -689,9 +750,23 @@ namespace Hololoco
         /// </summary>
         void LoadAround((int x, int y) centre)
         {
-            // Forget first: tiles beyond the rings are out of sight (the fog ends before them).
-            foreach (var key in new List<(int, int)>(ground.Keys))
-                if (Ring(key, centre) > GroundRings)
+            // Every level in use: 16 always; 15 and 14 as the camera pulls back (Zoom is the coarsest),
+            // and a coarse level for a while after zooming back in, so going out again is instant.
+            var (mx, my) = MercatorOf(focus);
+            var levels = new List<int> { BaseZoom, 16 };
+            for (var z = 15; z >= 14; z--)
+                if (levels.Contains(z)) continue;
+                else if (Zoom <= z || (levelLeftAt.TryGetValue(z, out var left) && Time.time - left < CoarseKeepSeconds))
+                    levels.Add(z);
+                else
+                    levelLeftAt.Remove(z);
+            var centres = new Dictionary<int, (int x, int y)>();
+            foreach (var z in levels) centres[z] = z == 16 ? centre : TileOf(mx, my, z);
+            int RingsOf(int z) => z == BaseZoom && Zoom > BaseZoom ? BaseRings : GroundRings;
+
+            // Forget first: tiles of levels no longer in use, and tiles beyond their level's rings.
+            foreach (var key in new List<(int z, int x, int y)>(ground.Keys))
+                if (!centres.TryGetValue(key.z, out var c) || Ring((key.x, key.y), c) > RingsOf(key.z))
                 {
                     if (ground[key] != null) Destroy(ground[key]);
                     ground.Remove(key);
@@ -703,18 +778,75 @@ namespace Hololoco
                     if (buildings[key] != null) Destroy(buildings[key]);
                     buildings.Remove(key);
                 }
-            // Then load from the middle out, so the tiles nearest the player arrive first.
-            for (var radius = 0; radius <= GroundRings; radius++)
-                for (var dx = -radius; dx <= radius; dx++)
-                    for (var dy = -radius; dy <= radius; dy++)
-                    {
-                        if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != radius) continue;
-                        var key = (centre.x + dx, centre.y + dy);
-                        // The outer rings are only seen far off and in fog, so they're a quarter of the pixels.
-                        var sharp = radius <= SharpRings;
-                        if (!ground.ContainsKey(key) || (sharp && !groundSharp[key])) StartCoroutine(LoadGround(key, sharp));
-                        if (ShowBuildings && Zoom == 16 && radius <= BuildingRings && !buildings.ContainsKey(key)) StartCoroutine(LoadBuildings(key));
-                    }
+            // Then load from the middle out, the tiles near you first. The level-16 tiles are never
+            // swapped out for coarser ones: those sit underneath and only show past the edge.
+            foreach (var z in levels)
+            {
+                var c = centres[z];
+                for (var radius = 0; radius <= RingsOf(z); radius++)
+                    for (var dx = -radius; dx <= radius; dx++)
+                        for (var dy = -radius; dy <= radius; dy++)
+                        {
+                            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != radius) continue;
+                            var key = (z, c.x + dx, c.y + dy);
+                            // The outer rings are only seen far off and in fog, so they're a quarter of the pixels.
+                            var sharp = radius <= (z == 16 ? SharpRings : 1) && !(z == BaseZoom && Zoom > BaseZoom);
+                            if (!ground.ContainsKey(key) || (sharp && !groundSharp[key])) StartCoroutine(LoadGround(key, sharp));
+                            // Buildings stay loaded at any zoom: zoomed out they lie flat, and rise again coming back in.
+                            if (z == 16 && ShowBuildings && radius <= BuildingRings && !buildings.ContainsKey((key.Item2, key.Item3)))
+                                StartCoroutine(LoadBuildings((key.Item2, key.Item3)));
+                        }
+            }
+        }
+
+        /// <summary>
+        /// The soft base map under everything: 5 x 5 tiles of level 14 (about 2.2 km each in Austin, so
+        /// about 11 km across), so a fast trip or a new area shows land and streets while the rest
+        /// loads. Beyond it is the plain land colour (the background). Zoomed far out, level 14 is
+        /// also the coarse ring, with its usual 9 x 9.
+        /// </summary>
+        const int BaseZoom = 14, BaseRings = 2;
+
+        /// <summary>Only the base map, where the camera is now (while it's flying past).</summary>
+        void LoadBase(double mx, double my)
+        {
+            var c = TileOf(mx, my, BaseZoom);
+            for (var dx = -BaseRings; dx <= BaseRings; dx++)
+                for (var dy = -BaseRings; dy <= BaseRings; dy++)
+                {
+                    var key = (BaseZoom, c.Item1 + dx, c.Item2 + dy);
+                    if (!ground.ContainsKey(key)) StartCoroutine(LoadGround(key, false));
+                }
+        }
+
+        /// <summary>How long a coarse level stays after zooming back in.</summary>
+        const float CoarseKeepSeconds = 30f;
+
+        /// <summary>A coarse level is due to go (its time after zooming in is up).</summary>
+        bool DropDue()
+        {
+            foreach (var (z, left) in levelLeftAt)
+                if (Zoom > z && Time.time - left >= CoarseKeepSeconds) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// The buildings rise out of the ground over about half a second when you zoom in to street
+        /// level (Zoom 16), and sink flat when you zoom out. They're kept loaded either way.
+        /// </summary>
+        void RiseBuildings()
+        {
+            var target = ShowBuildings && Zoom == 16 ? 1f : 0f;
+            if (Mathf.Approximately(buildingsRise, target) && buildingsRise is 0f or 1f) return;
+            buildingsRise = Mathf.MoveTowards(buildingsRise, target, Time.deltaTime / 0.5f);
+            foreach (var b in buildings.Values) if (b != null) PlaceBuilding(b);
+        }
+
+        void PlaceBuilding(GameObject b)
+        {
+            var t = buildingsRise * buildingsRise * (3f - 2f * buildingsRise); // eased
+            b.transform.localScale = new Vector3(1f, Mathf.Max(t, 0.001f), 1f);
+            b.SetActive(ShowBuildings && buildingsRise > 0.001f);
         }
 
         /// <summary>
@@ -728,16 +860,17 @@ namespace Hololoco
             retryDelay = Mathf.Min(retryDelay * 2f, 120f);
         }
 
-        IEnumerator LoadGround((int x, int y) key, bool sharp)
+        IEnumerator LoadGround((int z, int x, int y) key, bool sharp)
         {
             var generation = this.generation;
             if (!ground.ContainsKey(key)) ground[key] = null; // a sharper copy keeps the blurry one until it arrives
             groundSharp[key] = sharp;
             var size2x = sharp ? "@2x" : "";
-            var url = $"https://api.mapbox.com/styles/v1/{Style}/tiles/512/{Zoom}/{key.x}/{key.y}{size2x}?access_token={token}";
+            var url = $"https://api.mapbox.com/styles/v1/{Style}/tiles/512/{key.z}/{key.x}/{key.y}{size2x}?access_token={token}";
             var bytes = default(byte[]);
             var style = Style;
-            yield return Fetch(url, $"ground/{style.Replace('/', '_')}/{Zoom}_{key.x}_{key.y}{size2x}.png", b => bytes = b);
+            yield return Fetch(url, $"ground/{style.Replace('/', '_')}/{key.z}_{key.x}_{key.y}{size2x}.png", b => bytes = b,
+                () => generation == this.generation && ground.ContainsKey(key));
             // The look changed, the map moved its origin, or the tile was forgotten while it downloaded.
             if (generation != this.generation || !ground.ContainsKey(key) || groundSharp[key] != sharp) yield break;
             if (bytes == null)
@@ -747,12 +880,18 @@ namespace Hololoco
                 TryAgainSoon();
                 yield break;
             }
+            if (!landColours.ContainsKey(style) && LandColour(bytes) is Color land)
+            {
+                landColours[style] = land;
+                PlayerPrefs.SetString("hl.land." + style, ColorUtility.ToHtmlStringRGB(land));
+                if (style == Style) Camera.backgroundColor = land;
+            }
             var texture = new Texture2D(2, 2, TextureFormat.RGB24, true);
             texture.LoadImage(bytes, true); // no copy kept in memory: nothing reads its pixels
             texture.wrapMode = TextureWrapMode.Clamp;
             texture.anisoLevel = 4;
 
-            var (minX, minY, size) = TileBounds(key.x, key.y);
+            var (minX, minY, size) = TileBounds(key.x, key.y, key.z);
             var a = new Vector3((float)((minX - originX) * scale), 0, (float)((minY - originY) * scale));
             var s = (float)(size * scale);
             var mesh = new Mesh();
@@ -760,8 +899,10 @@ namespace Hololoco
             mesh.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) });
             mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
             mesh.RecalculateBounds();
-            var go = new GameObject($"tile {key.x},{key.y}") { layer = Layer };
+            var go = new GameObject($"tile {key.z}/{key.x},{key.y}") { layer = Layer };
             go.transform.SetParent(transform, false);
+            // Coarser levels sit a little lower, so the sharper tiles above always cover them.
+            go.transform.localPosition = new Vector3(0, key.z == 16 ? 0f : key.z == 15 ? -3f : -6f, 0);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var material = new Material(groundMaterial) { mainTexture = texture };
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
@@ -775,9 +916,10 @@ namespace Hololoco
         {
             var generation = this.generation;
             buildings[key] = null;
-            var url = $"https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{Zoom}/{key.x}/{key.y}.mvt?access_token={token}";
+            var url = $"https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/16/{key.x}/{key.y}.mvt?access_token={token}";
             var bytes = default(byte[]);
-            yield return Fetch(url, $"buildings/{Zoom}_{key.x}_{key.y}.mvt", b => bytes = b);
+            yield return Fetch(url, $"buildings/16_{key.x}_{key.y}.mvt", b => bytes = b,
+                () => generation == this.generation && buildings.ContainsKey(key));
             if (generation != this.generation || !buildings.TryGetValue(key, out var existing) || existing != null) yield break;
             if (bytes == null)
             {
@@ -793,7 +935,7 @@ namespace Hololoco
                 Debug.LogWarning($"HOLOLOCO buildings {key}: {e.Message}");
                 yield break;
             }
-            var (minX, minY, size) = TileBounds(key.x, key.y);
+            var (minX, minY, size) = TileBounds(key.x, key.y, 16);
             var maxY = minY + size;
             var mesh = Mvt.BuildMesh(found, p => new Vector2(
                 (float)((minX + p.x / extent * size - originX) * scale),
@@ -803,12 +945,16 @@ namespace Hololoco
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = buildingMaterial;
             go.AddComponent<Cleanup>().Owned = new UnityEngine.Object[] { mesh };
-            go.SetActive(ShowBuildings); // turned off while it downloaded
             buildings[key] = go;
+            PlaceBuilding(go); // flat or standing, as the others are now
         }
 
         /// <summary>Downloads a tile, or reads it from this phone's cache (kept for a week).</summary>
-        static IEnumerator Fetch(string url, string cacheName, Action<byte[]> done)
+        /// <summary>Downloads under way: at most a few at once, so what's needed now isn't stuck behind old ones.</summary>
+        static int downloading;
+        const int MostDownloads = 6;
+
+        static IEnumerator Fetch(string url, string cacheName, Action<byte[]> done, Func<bool> wanted = null)
         {
             var path = Path.Combine(Application.temporaryCachePath, "map", cacheName);
             if (File.Exists(path) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalDays < 7)
@@ -816,9 +962,18 @@ namespace Hololoco
                 done(File.ReadAllBytes(path));
                 yield break;
             }
+            // Wait for a free slot; a tile the camera has already left behind is skipped, not downloaded.
+            while (downloading >= MostDownloads)
+            {
+                if (wanted != null && !wanted()) yield break;
+                yield return null;
+            }
+            if (wanted != null && !wanted()) yield break;
+            downloading++;
             using var request = UnityWebRequest.Get(url);
             request.timeout = 20;
-            yield return request.SendWebRequest();
+            try { yield return request.SendWebRequest(); }
+            finally { downloading--; }
             if (request.result != UnityWebRequest.Result.Success)
             {
                 Debug.LogWarning($"HOLOLOCO map tile failed ({request.responseCode}): {cacheName}");
@@ -843,7 +998,9 @@ namespace Hololoco
             var game = skin.DarkMap;
             var changed = game != GameMap;
             GameMap = game;
-            Camera.backgroundColor = skin.MapBackground;
+            // The style's own land colour where it's known (from its tiles, kept on the phone), so
+            // what hasn't loaded yet and the far fog look like land, not black.
+            Camera.backgroundColor = LandFor(Style) ?? skin.MapBackground;
             buildingMaterial.SetColor("_Color", skin.BuildingWall);
             buildingMaterial.SetColor("_Top", skin.BuildingTop);
             ringColour = skin.Accent;
@@ -874,10 +1031,46 @@ namespace Hololoco
                 _ => Distance < 1100f ? 16 : Distance < 2300f ? 15 : 14,
             };
             if (want == Zoom) return;
+            // Zooming in: the coarser levels stay a while (LoadAround drops them after CoarseKeepSeconds).
+            for (var z = Zoom; z < want; z++) levelLeftAt[z] = Time.time;
             Zoom = want;
-            ReloadGround();
-            foreach (var b in buildings.Values) if (b != null) Destroy(b);
-            buildings.Clear();
+        }
+
+        Color? LandFor(string style)
+        {
+            if (landColours.TryGetValue(style, out var c)) return c;
+            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString("hl.land." + style, ""), out c))
+            {
+                landColours[style] = c;
+                return c;
+            }
+            return null;
+        }
+
+        /// <summary>The commonest colour in a tile (its land), from a sample of its pixels.</summary>
+        static Color? LandColour(byte[] png)
+        {
+            var t = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            try
+            {
+                if (!t.LoadImage(png, false)) return null;
+                var pixels = t.GetPixels32();
+                var counts = new Dictionary<int, (int n, long r, long g, long b)>();
+                for (var i = 0; i < pixels.Length; i += 7)
+                {
+                    var p = pixels[i];
+                    var key = (p.r >> 4) << 8 | (p.g >> 4) << 4 | (p.b >> 4);
+                    counts.TryGetValue(key, out var c);
+                    counts[key] = (c.n + 1, c.r + p.r, c.g + p.g, c.b + p.b);
+                }
+                if (counts.Count == 0) return null;
+                var top = counts.Values.OrderByDescending(c => c.n).First();
+                return new Color(top.r / (255f * top.n), top.g / (255f * top.n), top.b / (255f * top.n));
+            }
+            finally
+            {
+                Destroy(t);
+            }
         }
 
         /// <summary>The ground in another style: its tiles go, and the ones in view download again.</summary>
@@ -897,7 +1090,7 @@ namespace Hololoco
         public void SetBuildings(bool show)
         {
             ShowBuildings = show;
-            foreach (var b in buildings.Values) if (b != null) b.SetActive(show);
+            foreach (var b in buildings.Values) if (b != null) PlaceBuilding(b);
             if (show) centreTile = (-1, -1);
         }
 

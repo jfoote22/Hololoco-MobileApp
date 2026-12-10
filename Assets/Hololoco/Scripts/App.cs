@@ -503,7 +503,13 @@ namespace Hololoco
                     // One button for both: on the map it opens the Events list; anywhere else it's the way back to the map.
                     CloseCard();
                     if (panel == null) OpenPanel("events");
-                    else ClosePanel();
+                    else
+                    {
+                        // Back to the map on you, the buildings rising up.
+                        ClosePanel();
+                        Map.Recenter();
+                        Map.RaiseBuildings();
+                    }
                     break;
                 case "quests":
                     // One button for three pages: each tap goes on to the next (Quests, Community, Hunts).
@@ -3448,7 +3454,7 @@ namespace Hololoco
             var slots = (int?)player?["bagSlots"] ?? 10;
             var eventsHeld = (int?)player?["eventsHeld"] ?? Count("events");
             var eventSlots = (int?)player?["eventSlots"] ?? 50;
-            var inBag = bagFilter == "offers";
+            var inBag = bagFilter is "offers" or "scans";
 
             var head = Div("row");
             head.Add(Text("Your bag", "h1 grow"));
@@ -3480,7 +3486,7 @@ namespace Hololoco
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
             };
             tabs.AddToClassList("bag-tabs");
-            foreach (var (id, label) in new[] { ("offers", "Offers"), ("collectibles", "Collectibles"), ("awards", "Awards"), ("redeemed", "Redeemed/Dropped") })
+            foreach (var (id, label) in new[] { ("offers", "Offers"), ("scans", "Scans"), ("collectibles", "Collectibles"), ("awards", "Awards"), ("redeemed", "Redeemed/Dropped") })
             {
                 var n = shown.Count(i => TabOf(i) == id);
                 var s = new Tap(n > 0 ? $"{label} {n}" : label, () => { bagFilter = id; RenderPanel(); });
@@ -3509,6 +3515,7 @@ namespace Hololoco
                 empty.Add(Text(bagFilter switch
                 {
                     "offers" => "No offers yet. Capture a business's deal on the map, then redeem it at the counter.",
+                    "scans" => "No scans yet. A free one comes every day in Explore, and you earn more from streaks, level-ups, quests and visits.",
                     "awards" => "No awards yet. Finish a collection, a hunt or a community set to earn one, numbered in the order people finish.",
                     "redeemed" => "Nothing redeemed or dropped lately. Coupons you use stay here for 30 days, and ones you drop on the map stay until someone picks them up.",
                     _ => "Nothing here yet. The 3D objects, collection items and messages you pick up on the map are kept here.",
@@ -3527,7 +3534,7 @@ namespace Hololoco
         /// <summary>"Room for 3 more offers", under the offers that fill the bag's spaces.</summary>
         void RoomLine(int room)
         {
-            if (room > 0) P(Text(room == 1 ? "Room for 1 more offer" : $"Room for {room} more offers", "room"));
+            if (room > 0) P(Text(room == 1 ? "1 space left for offers and scans" : $"{room} spaces left for offers and scans", "room"));
         }
 
         /// <summary>A part of a tab: its name, and a word or count on the right.</summary>
@@ -3680,8 +3687,8 @@ namespace Hololoco
             : ShelfOf(item) switch
             {
                 "offers" => (string)item["status"] == "dropped" ? "redeemed" : "offers",
-                // Scans share the offers' spaces, so they sit with them.
-                "scans" => (string)item["status"] == "dropped" ? "redeemed" : "offers",
+                // Scans have a tab of their own (they still use the bag's spaces, like offers).
+                "scans" => (string)item["status"] == "dropped" ? "redeemed" : "scans",
                 "events" => "events",
                 _ => "collectibles",
             };

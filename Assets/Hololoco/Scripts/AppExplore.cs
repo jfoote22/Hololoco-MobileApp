@@ -222,6 +222,7 @@ namespace Hololoco
             Map.MaxDistance = 1200f;
             Map.Distance = Mathf.Clamp(distanceBeforeExplore, 60f, 1050f);
             Map.Recenter();
+            Map.RaiseBuildings();
             SetNavSelected("map");
             ApplyFilter();
             UpdateChrome();
