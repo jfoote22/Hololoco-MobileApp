@@ -44,6 +44,8 @@ public static class HololocoSetup
     const string AabPath = @"F:\Hololoco\Builds\Hololoco.aab";
     const string UploadKeyFile = @"F:\Hololoco\secrets\hololoco-upload.txt";
     const string IosPath = @"F:\Hololoco\Builds\iOS";
+    // bundleId= and version= for the App Store record (kept out of the repo).
+    const string IosFile = @"F:\Hololoco\secrets\hololoco-ios.txt";
     const string CompanionPath = "Assets/Hololoco/Companion/Monkey.prefab";
 
     static bool HasKey => File.Exists(KeyFile) && File.ReadAllText(KeyFile).Trim().Length > 0;
@@ -442,7 +444,16 @@ public static class HololocoSetup
     {
         // Run with -buildTarget iOS, so the iPhone-only editor code (HololocoIosBuild) is compiled in.
         Configure(BuildTarget.iOS);
-        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS, "com.hololoco.app");
+        // The App Store record's bundle ID and version come from F:\Hololoco\secrets (the existing
+        // app's ID isn't kept in this public repo). Without the file: com.hololoco.app.
+        var ios = File.Exists(IosFile)
+            ? File.ReadAllLines(IosFile).Select(l => l.Split(new[] { '=' }, 2)).Where(p => p.Length == 2)
+                .ToDictionary(p => p[0].Trim(), p => p[1].Trim())
+            : new System.Collections.Generic.Dictionary<string, string>();
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.iOS,
+            ios.TryGetValue("bundleId", out var bundleId) ? bundleId : "com.hololoco.app");
+        // The version must be higher than the last one on the App Store.
+        if (ios.TryGetValue("version", out var version)) PlayerSettings.bundleVersion = version;
         PlayerSettings.iOS.buildNumber = System.DateTime.UtcNow.ToString("yyMMddHH");
         PlayerSettings.iOS.targetOSVersionString = "15.0";
         PlayerSettings.iOS.targetDevice = iOSTargetDevice.iPhoneAndiPad;
