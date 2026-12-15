@@ -139,6 +139,8 @@ namespace Hololoco
         DropInfo WithCollectibleRarity()
         {
             if (Collectible != null && Rarity == null) Rarity = Collectible.Rarity;
+            // Lyte shows no rarity: every deal's pin looks the same.
+            if (Features.Lyte && Type == "offer") Rarity = "common";
             return this;
         }
 
@@ -366,7 +368,7 @@ namespace Hololoco
                 "welcome_taken" => "That's a welcome deal for first-timers, and it's one per person. You've had this place's already.",
                 "not_tradeable" => "The business doesn't allow trading this one.",
                 "limit_dropped" => "You have 20 items out on the map already.",
-                "item_not_found" or "item_not_available" => "That item isn't in your bag anymore.",
+                "item_not_found" or "item_not_available" => Features.Bag ? "That item isn't in your bag anymore." : "That deal has been used or is gone.",
                 "not_an_offer" => "Only offers can be redeemed.",
                 "offer_gone" => "That business has left Hololoco, so this can't be redeemed.",
                 "bad_handle" => "Use 3 to 20 letters, numbers or _.",
@@ -416,7 +418,11 @@ namespace Hololoco
                 "trail_not_found" => "That isn't there anymore.",
                 "stop_in_other_trail" => "That's already a stop somewhere else.",
                 "bad_stops" => "Those stops didn't add up. Try again.",
-                "counter_unknown" => "That isn't a Hololoco counter card, or it's been replaced. Ask at the counter.",
+                "counter_unknown" => "That isn't a Hololoco counter card, or the code is wrong. Check the 6 digits under the QR code, or ask at the counter.",
+                "slow_down" => "That's a few tries in a row. Wait two minutes, then try again.",
+                "already_saved" => "It's already on your Saved list.",
+                "limit_saves" => "That's 100 saves today. Come back tomorrow.",
+                "limit_shares" => "That's 50 new share links today. Come back tomorrow.",
                 "wrong_counter" => "That card is another business's. Scan the card where this coupon is from.",
                 "too_far_from_counter" => "You need to be at the business to redeem. Get closer to its counter card.",
                 "too_soon" => "One coupon a visit here: this one works from your next visit.",

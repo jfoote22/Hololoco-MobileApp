@@ -73,6 +73,8 @@ namespace Hololoco
         public float Distance = 320f;
         /// <summary>How far the player can see drops, in metres. The pulse shows it.</summary>
         public float SightRadius = 300f;
+        /// <summary>The pulsing ring out to SightRadius. Lyte shows every pin, so it has none.</summary>
+        public bool ShowSightRing = true;
         public float Pitch = 52f;
         public float Bearing;
         bool following = true;
@@ -447,9 +449,11 @@ namespace Hololoco
 
         void DrawRoute()
         {
+            dotsUnit = -1f; // lay the walking dots out again
             if (routePoints == null || !hasOrigin)
             {
                 if (route != null) route.positionCount = 0;
+                ShowDots(0);
                 return;
             }
             if (route == null)
@@ -466,18 +470,116 @@ namespace Hololoco
             {
                 lineMaterial = new Material(glowMaterial) { mainTexture = Texture2D.whiteTexture };
                 lineMaterial.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
-                // A row of dots: the texture is a dot then a gap, repeated along the line (Update
-                // keeps each repeat two line-widths long, so the dots stay round at any zoom).
+                // A walking route's dots: one round dot on a card that always faces the camera.
                 dotsMaterial = new Material(lineMaterial) { mainTexture = DotTexture() };
             }
             ColourRoute();
-            route.sharedMaterial = routeDotted ? dotsMaterial : lineMaterial;
-            route.textureMode = routeDotted ? LineTextureMode.Tile : LineTextureMode.Stretch;
-            if (!routeDotted) route.textureScale = Vector2.one;
-            route.numCapVertices = routeDotted ? 0 : 4;
+            // On foot it's dots (laid out in Update, at the zoom's size); by car, a solid line.
+            route.sharedMaterial = lineMaterial;
+            route.textureMode = LineTextureMode.Stretch;
+            route.textureScale = Vector2.one;
+            route.numCapVertices = 4;
+            if (routeDotted)
+            {
+                route.positionCount = 0;
+                return;
+            }
+            ShowDots(0);
             route.positionCount = routePoints.Count;
             for (var i = 0; i < routePoints.Count; i++)
                 route.SetPosition(i, World(routePoints[i].x, routePoints[i].y) + Vector3.up * 1.5f);
+        }
+
+        // ---------------------------------------------------------------- walking dots
+
+        readonly List<Transform> dots = new();
+        int dotsShown;
+        /// <summary>The size the dots were laid out for; -1 lays them out again.</summary>
+        float dotsUnit = -1f;
+        static Mesh dotQuad;
+        const int MostDots = 600;
+
+        /// <summary>
+        /// The walking route as a row of round dots, each a small card turned to the camera,
+        /// so they're circles from any angle. Spaced and sized by the zoom (unit).
+        /// </summary>
+        void LayoutDots(float unit)
+        {
+            if (!routeDotted || routePoints == null || !hasOrigin)
+            {
+                ShowDots(0);
+                return;
+            }
+            // Laid out again only when the zoom changes the size by more than a little.
+            if (dotsUnit > 0f && Mathf.Abs(unit - dotsUnit) < dotsUnit * 0.05f) return;
+            dotsUnit = unit;
+            var points = new List<Vector3>(routePoints.Count);
+            var length = 0f;
+            for (var i = 0; i < routePoints.Count; i++)
+            {
+                points.Add(World(routePoints[i].x, routePoints[i].y) + Vector3.up * 1.5f);
+                if (i > 0) length += Vector3.Distance(points[i - 1], points[i]);
+            }
+            var spacing = Mathf.Max(unit * 0.8f, length / MostDots);
+            var size = unit * 0.26f;
+            var count = 0;
+            var carry = 0f; // how far into the next segment the next dot is
+            for (var i = 1; i < points.Count && count < MostDots; i++)
+            {
+                var a = points[i - 1];
+                var b = points[i];
+                var segment = Vector3.Distance(a, b);
+                var along = carry;
+                while (along <= segment && count < MostDots)
+                {
+                    PlaceDot(count++, Vector3.Lerp(a, b, segment > 0f ? along / segment : 0f), size);
+                    along += spacing;
+                }
+                carry = along - segment;
+            }
+            ShowDots(count);
+        }
+
+        void PlaceDot(int index, Vector3 at, float size)
+        {
+            while (dots.Count <= index)
+            {
+                if (dotQuad == null)
+                {
+                    var probe = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    dotQuad = probe.GetComponent<MeshFilter>().sharedMesh;
+                    Destroy(probe);
+                }
+                var go = new GameObject("dot") { layer = Layer };
+                go.transform.SetParent(transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = dotQuad;
+                var renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = dotsMaterial;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                dots.Add(go.transform);
+            }
+            var dot = dots[index];
+            dot.position = at;
+            dot.localScale = Vector3.one * size;
+        }
+
+        void ShowDots(int count)
+        {
+            for (var i = 0; i < dots.Count; i++)
+            {
+                var on = i < count;
+                if (dots[i].gameObject.activeSelf != on) dots[i].gameObject.SetActive(on);
+            }
+            dotsShown = count;
+        }
+
+        /// <summary>Every dot turned to the camera, each frame.</summary>
+        void FaceDots()
+        {
+            if (dotsShown == 0) return;
+            var facing = Camera.transform.rotation;
+            for (var i = 0; i < dotsShown; i++) dots[i].rotation = facing;
         }
 
         void ColourRoute()
@@ -492,12 +594,12 @@ namespace Hololoco
 
         static Texture2D dotTexture;
 
-        /// <summary>One round dot in the first half, nothing in the second: a walking route's repeat.</summary>
+        /// <summary>One round dot filling its square, with a soft pixel of edge: a walking dot's card.</summary>
         static Texture2D DotTexture()
         {
             if (dotTexture != null) return dotTexture;
-            const int w = 128, h = 64;
-            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat };
+            const int w = 64, h = 64;
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
             var pixels = new Color32[w * h];
             for (var y = 0; y < h; y++)
             for (var x = 0; x < w; x++)
@@ -566,6 +668,8 @@ namespace Hololoco
             // One pulse every two seconds, sweeping out to the edge of what the player can see.
             for (var i = 0; i < rings.Count; i++)
             {
+                if (rings[i].gameObject.activeSelf != ShowSightRing) rings[i].gameObject.SetActive(ShowSightRing);
+                if (!ShowSightRing) continue;
                 var t = Mathf.Repeat(Time.time / 2f, 1f);
                 var radius = Mathf.Lerp(unit * 0.6f, SightRadius, 1f - (1f - t) * (1f - t));
                 rings[i].localScale = Vector3.one * (2f * radius / unit);
@@ -577,27 +681,28 @@ namespace Hololoco
             if (route != null)
             {
                 route.widthMultiplier = unit * 0.35f;
-                if (routeDotted) route.textureScale = new Vector2(1f / (2f * route.widthMultiplier), 1f);
             }
+            LayoutDots(unit);
+            FaceDots();
 
             SetZoomForDistance();
             RiseBuildings();
             var (mx, my) = MercatorOf(focus);
             var tile = TileOf(mx, my, 16);
-            // While the camera flies somewhere far (a glide, a fling), only the blurry base map loads;
-            // the detailed tiles start once it slows down where it's going.
+            // While the camera flies somewhere far (a glide, a fling), nothing new loads: the plain
+            // land colour shows, and the tiles start once it slows down where it's going.
             var dt = Mathf.Max(Time.deltaTime, 0.001f);
             focusSpeed = Mathf.Lerp(focusSpeed, (focus - lastFocus).magnitude / dt, 0.2f);
             lastFocus = focus;
             var flying = focusSpeed > Mathf.Max(Distance * 1.2f, 400f);
-            if (flying) LoadBase(mx, my);
-            else if (tile != centreTile || Zoom != loadedZoom || Time.time >= retryAt || DropDue())
+            if (!flying && (tile != centreTile || Zoom != loadedZoom || Time.time >= retryAt || DropDue()))
             {
                 centreTile = tile;
                 loadedZoom = Zoom;
                 retryAt = float.MaxValue;
                 LoadAround(tile);
             }
+            
         }
 
         /// <summary>Most of the way there in about half a second, wherever the spot is.</summary>
@@ -753,7 +858,7 @@ namespace Hololoco
             // Every level in use: 16 always; 15 and 14 as the camera pulls back (Zoom is the coarsest),
             // and a coarse level for a while after zooming back in, so going out again is instant.
             var (mx, my) = MercatorOf(focus);
-            var levels = new List<int> { BaseZoom, 16 };
+            var levels = new List<int> { 16 };
             for (var z = 15; z >= 14; z--)
                 if (levels.Contains(z)) continue;
                 else if (Zoom <= z || (levelLeftAt.TryGetValue(z, out var left) && Time.time - left < CoarseKeepSeconds))
@@ -762,7 +867,7 @@ namespace Hololoco
                     levelLeftAt.Remove(z);
             var centres = new Dictionary<int, (int x, int y)>();
             foreach (var z in levels) centres[z] = z == 16 ? centre : TileOf(mx, my, z);
-            int RingsOf(int z) => z == BaseZoom && Zoom > BaseZoom ? BaseRings : GroundRings;
+            int RingsOf(int z) => GroundRings;
 
             // Forget first: tiles of levels no longer in use, and tiles beyond their level's rings.
             foreach (var key in new List<(int z, int x, int y)>(ground.Keys))
@@ -790,33 +895,13 @@ namespace Hololoco
                             if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != radius) continue;
                             var key = (z, c.x + dx, c.y + dy);
                             // The outer rings are only seen far off and in fog, so they're a quarter of the pixels.
-                            var sharp = radius <= (z == 16 ? SharpRings : 1) && !(z == BaseZoom && Zoom > BaseZoom);
+                            var sharp = radius <= (z == 16 ? SharpRings : 1);
                             if (!ground.ContainsKey(key) || (sharp && !groundSharp[key])) StartCoroutine(LoadGround(key, sharp));
                             // Buildings stay loaded at any zoom: zoomed out they lie flat, and rise again coming back in.
                             if (z == 16 && ShowBuildings && radius <= BuildingRings && !buildings.ContainsKey((key.Item2, key.Item3)))
                                 StartCoroutine(LoadBuildings((key.Item2, key.Item3)));
                         }
             }
-        }
-
-        /// <summary>
-        /// The soft base map under everything: 5 x 5 tiles of level 14 (about 2.2 km each in Austin, so
-        /// about 11 km across), so a fast trip or a new area shows land and streets while the rest
-        /// loads. Beyond it is the plain land colour (the background). Zoomed far out, level 14 is
-        /// also the coarse ring, with its usual 9 x 9.
-        /// </summary>
-        const int BaseZoom = 14, BaseRings = 2;
-
-        /// <summary>Only the base map, where the camera is now (while it's flying past).</summary>
-        void LoadBase(double mx, double my)
-        {
-            var c = TileOf(mx, my, BaseZoom);
-            for (var dx = -BaseRings; dx <= BaseRings; dx++)
-                for (var dy = -BaseRings; dy <= BaseRings; dy++)
-                {
-                    var key = (BaseZoom, c.Item1 + dx, c.Item2 + dy);
-                    if (!ground.ContainsKey(key)) StartCoroutine(LoadGround(key, false));
-                }
         }
 
         /// <summary>How long a coarse level stays after zooming back in.</summary>

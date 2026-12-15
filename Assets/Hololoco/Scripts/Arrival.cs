@@ -33,6 +33,18 @@ namespace Hololoco
         /// <summary>Raised when a counter card's link opens the app.</summary>
         public static event Action<string> CounterOpened;
 
+        /// <summary>Raised when a friend's share link (hololoco.com/s/<code>) opens the app.</summary>
+        public static event Action<string> ShareOpened;
+
+        /// <summary>The 8-character share code in a share link, or null.</summary>
+        public static string ShareCode(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var clean = Regex.Replace(text.Trim().ToLowerInvariant(), "[?#].*$", "");
+            var m = Regex.Match(clean, @"^(?:https?://(?:www\.)?hololoco\.com/s/|hololoco://s/)([a-z2-9]{8})/*$");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
         /// <summary>A random id for this phone, for counting installs once. Not tied to the person.</summary>
         public static string DeviceId
         {
@@ -66,6 +78,12 @@ namespace Hololoco
 
         static void Opened(string url)
         {
+            var share = ShareCode(url);
+            if (share != null)
+            {
+                ShareOpened?.Invoke(share);
+                return;
+            }
             var code = CounterCode(url);
             if (code == null) return;
             PendingCounter = code;

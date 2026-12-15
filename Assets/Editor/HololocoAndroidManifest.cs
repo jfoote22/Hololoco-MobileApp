@@ -50,6 +50,10 @@ public class HololocoAndroidManifest : IPostGenerateGradleAndroidProject
             activity.AppendChild(LinkFilter(doc, autoVerify: false, ("scheme", "hololoco"), ("host", "c")));
             activity.AppendChild(LinkFilter(doc, autoVerify: true, ("scheme", "https"), ("host", "www.hololoco.com"), ("pathPrefix", "/c/")));
             activity.AppendChild(LinkFilter(doc, autoVerify: true, ("scheme", "https"), ("host", "hololoco.com"), ("pathPrefix", "/c/")));
+            // Lyte: a friend's share link opens the map on that deal.
+            activity.AppendChild(LinkFilter(doc, autoVerify: false, ("scheme", "hololoco"), ("host", "s")));
+            activity.AppendChild(LinkFilter(doc, autoVerify: true, ("scheme", "https"), ("host", "www.hololoco.com"), ("pathPrefix", "/s/")));
+            activity.AppendChild(LinkFilter(doc, autoVerify: true, ("scheme", "https"), ("host", "hololoco.com"), ("pathPrefix", "/s/")));
             break;
         }
         doc.Save(path);

@@ -94,7 +94,9 @@ namespace Hololoco
                 video.style.height = vh;
                 video.style.left = (w - vw) / 2f;
                 video.style.top = (h - vh) / 2f;
-                video.style.rotate = new Rotate(-angle);
+                // The camera's angle is counted clockwise; the page's rotate is clockwise too (in 3D,
+                // Unity's z turns the other way, hence the usual -angle there).
+                video.style.rotate = new Rotate(angle);
                 video.style.scale = new Scale(new Vector3(1f, cam.videoVerticallyMirrored ? -1f : 1f, 1f));
             }
 

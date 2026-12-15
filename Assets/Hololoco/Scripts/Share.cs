@@ -36,7 +36,36 @@ namespace Hololoco
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
         static extern void HololocoSharePhoto(string path);
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HololocoShareText(string text);
 #endif
+
+        /// <summary>The phone's share sheet with a short message (and its link).</summary>
+        public static void Text(string message)
+        {
+            try
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                using var intent = new AndroidJavaObject("android.content.Intent", "android.intent.action.SEND");
+                intent.Call<AndroidJavaObject>("setType", "text/plain");
+                intent.Call<AndroidJavaObject>("putExtra", "android.intent.extra.TEXT", message);
+                using var intents = new AndroidJavaClass("android.content.Intent");
+                using var chooser = intents.CallStatic<AndroidJavaObject>("createChooser", intent, "Share this deal");
+                activity.Call("startActivity", chooser);
+#elif UNITY_IOS && !UNITY_EDITOR
+                HololocoShareText(message);
+#else
+                GUIUtility.systemCopyBuffer = message;
+                Debug.Log($"HOLOLOCO share (copied): {message}");
+#endif
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"HOLOLOCO share: {e.Message}");
+            }
+        }
 
         static string SaveAndShare(byte[] png, string name)
         {

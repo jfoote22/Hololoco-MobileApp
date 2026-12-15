@@ -89,11 +89,13 @@ namespace Hololoco
         /// community sets and hunts), collectibles, friends' or your own. Events and Quests each open
         /// a row of their own below.
         /// </summary>
-        static readonly (string id, string label)[] Filters =
-        {
-            ("all", "All"), ("events", "Events"), ("business", "Business"), ("quests", "Quests"),
-            ("collections", "Collections"), ("friends", "Friends"), ("mine", "Mine"),
-        };
+        static readonly (string id, string label)[] Filters = Features.Lyte
+            ? new[] { ("business", "Business"), ("mine", "Mine") }
+            : new[]
+            {
+                ("all", "All"), ("events", "Events"), ("business", "Business"), ("quests", "Quests"),
+                ("collections", "Collections"), ("friends", "Friends"), ("mine", "Mine"),
+            };
         /// <summary>Under Quests: one kind, or all three while none is picked (questKind null).</summary>
         static readonly (string id, string label)[] QuestKinds = { ("quests", "Quests"), ("tours", "Community"), ("trails", "Hunts") };
         string questKind;
@@ -150,18 +152,23 @@ namespace Hololoco
             Map.Swiped = SwipeToPin;
             Map.SwipedUp = ExpandSpot;
             Map.SetBuildings(PlayerPrefs.GetInt("hl.buildings", 1) == 1);
+            // Lyte shows every deal around, so there's no sight ring.
+            Map.ShowSightRing = !Features.Lyte;
             Map.SetNames(PlayerPrefs.GetInt("hl.businessNames", 1) == 1, PlayerPrefs.GetInt("hl.streetNames", 1) == 1);
             showStrip = PlayerPrefs.GetInt("hl.strip", 1) == 1;
             SetMode(Mode.Map);
             Arrival.CounterOpened += _ =>
             {
-                ShowToast("Counter card opened. Tap Redeem on a coupon from there.");
-                OpenPanel("bag");
+                ShowToast(Features.Bag ? "Counter card opened. Tap Redeem on a coupon from there." : "Counter card opened. Tap Redeem on a deal.");
+                OpenPanel(Features.Bag ? "bag" : "saved");
             };
+            Arrival.ShareOpened += code => _ = OpenShared(code);
             Arrival.Start(this);
-            Alerts.Resume();
+            if (Features.ClosedAlerts) Alerts.Resume();
+            // Lyte: the map first. Privacy and an account come when something is kept (LyteSignIn).
+            if (Features.Lyte) _ = RefreshSaved();
             // Everyone sees what Hololoco keeps, and agrees, before anything else.
-            if (PlayerPrefs.GetInt("hl.privacy", 0) < PrivacyVersion)
+            else if (PlayerPrefs.GetInt("hl.privacy", 0) < PrivacyVersion)
                 ShowPrivacy(() =>
                 {
                     if (!Supabase.SignedIn) ShowSignIn();
@@ -207,6 +214,8 @@ namespace Hololoco
             levelBar.Add(levelFill);
             column.Add(levelBar);
             pill.Add(column);
+            // Lyte keeps levels underneath only.
+            if (!Features.Levels) pill.style.display = DisplayStyle.None;
             top.Add(pill);
             countPill = Text("", "count-pill");
             countPill.style.display = DisplayStyle.None;
@@ -225,7 +234,7 @@ namespace Hololoco
                 questKind = pinFilter;
                 pinFilter = "quests";
             }
-            if (Filters.All(f => f.id != pinFilter)) pinFilter = "all";
+            if (Filters.All(f => f.id != pinFilter)) pinFilter = Filters[0].id;
             filters = new ScrollView(ScrollViewMode.Horizontal)
             {
                 horizontalScrollerVisibility = ScrollerVisibility.Hidden,
@@ -275,12 +284,12 @@ namespace Hololoco
             root.Add(questFilters);
 
             // Both of those rows start under the Events chip, and follow the top row as it scrolls.
-            filters.Q("events").RegisterCallback<GeometryChangedEvent>(_ => AlignSubRows());
+            filters.Q("events")?.RegisterCallback<GeometryChangedEvent>(_ => AlignSubRows());
             filters.horizontalScroller.valueChanged += _ => AlignSubRows();
 
             tools = Div("tools");
             tools.Add(Round("recenter", () => { ClosePanel(); Map.Recenter(); }));
-            tools.Add(Round("plus", () => OpenPanel("drop")));
+            if (Features.Drops) tools.Add(Round("plus", () => OpenPanel("drop")));
             root.Add(tools);
 
             status = Text("", "status");
@@ -368,8 +377,12 @@ namespace Hololoco
             BuildExplore();
 
             // The bottom bar: Events (or Map, from the Events list), Quests, Explore, Bag, Me.
+            // Lyte: Map, Saved, Me.
             nav = Div("nav");
-            foreach (var (id, icon, label) in new[] { ("map", "map", "Map"), ("quests", "quests", "Quests"), ("scan", "explore", "Explore"), ("bag", "bag", "Bag"), ("me", "me", "Me") })
+            var navItems = Features.Lyte
+                ? new[] { ("map", "map", "Map"), ("saved", "bag", "Saved"), ("me", "me", "Me") }
+                : new[] { ("map", "map", "Map"), ("quests", "quests", "Quests"), ("scan", "explore", "Explore"), ("bag", "bag", "Bag"), ("me", "me", "Me") };
+            foreach (var (id, icon, label) in navItems)
             {
                 var item = Div("nav-item");
                 item.name = id;
@@ -473,7 +486,7 @@ namespace Hololoco
             Show(exploreFrame, exploreClear);
             Show(exploreHead, exploreClear);
             Show(exploreSheet, exploreClear && !cardOpen);
-            Show(scanChips, mapClear && !routing);
+            Show(scanChips, mapClear && !routing && Features.Explore);
             Show(top, mapClear && !exploring);
             Show(filters, mapClear && !routing && !exploring);
             Show(eventFilters, mapClear && !routing && !exploring && pinFilter == "events");
@@ -499,6 +512,13 @@ namespace Hololoco
             if (exploring && id != "scan") ExitExplore();
             switch (id)
             {
+                case "map" when !Features.Events:
+                    // Lyte: always the way back to the map, on you.
+                    CloseCard();
+                    if (panel != null) ClosePanel();
+                    Map.Recenter();
+                    Map.RaiseBuildings();
+                    break;
                 case "map":
                     // One button for both: on the map it opens the Events list; anywhere else it's the way back to the map.
                     CloseCard();
@@ -577,7 +597,7 @@ namespace Hololoco
         void UpdateMapToggle()
         {
             var item = nav.Q("map");
-            if (item == null) return;
+            if (item == null || !Features.Events) return;
             var shows = panel == null ? "events" : "map";
             if (shows == mapToggleShows) return;
             mapToggleShows = shows;
@@ -598,6 +618,7 @@ namespace Hololoco
             pageScroll.scrollOffset = Vector2.zero;
             UpdateChrome();
             if (id == "bag") _ = RefreshBag();
+            if (id == "saved") _ = RefreshSaved();
             if (id == "me") _ = RefreshPlayer();
             if (id == "events") _ = RefreshEvents();
             if (id == "quests") _ = RefreshQuests();
@@ -890,8 +911,9 @@ namespace Hololoco
                 var moved = Geo.Distance(lastLat, lastLng, Location.Lat, Location.Lng);
                 if (!fetching && (moved > 25f || Time.time - lastFetch > 30f)) _ = RefreshNearby(Location.Lat, Location.Lng);
                 var movedFar = double.IsNaN(foundLat) ? float.MaxValue : Geo.Distance(foundLat, foundLng, Location.Lat, Location.Lng);
-                if (!fetchingFound && (movedFar > 1000f || Time.time - foundAt > 300f)) _ = RefreshFound(Location.Lat, Location.Lng);
+                if (Features.Events && !fetchingFound && (movedFar > 1000f || Time.time - foundAt > 300f)) _ = RefreshFound(Location.Lat, Location.Lng);
             }
+            UpdateGift();
 
             if (mode == Mode.Map && card.style.display == DisplayStyle.Flex && selectedDrop != null) RenderCardDistance();
             if (routeTo != null) UpdateDirections();
@@ -1436,7 +1458,13 @@ namespace Hololoco
                 var result = await Supabase.Rpc("app_nearby", new JObject { ["lat"] = lat, ["lng"] = lng, ["radius_m"] = 1500 });
                 lastLat = lat;
                 lastLng = lng;
-                var drops = ((JArray)result["drops"]).Select(DropInfo.From);
+                var drops = ((JArray)result["drops"]).Select(DropInfo.From).ToList();
+                // Lyte: every deal for miles around, not only the ones within sight.
+                if (Features.Lyte && await Supabase.Rpc("lyte_map", new JObject { ["lat"] = lat, ["lng"] = lng }) is JArray around)
+                {
+                    var have = new HashSet<string>(drops.Select(d => d.Id));
+                    drops.AddRange(around.Select(DropInfo.From).Where(d => have.Add(d.Id)));
+                }
                 var loose = (result["items"] as JArray ?? new JArray()).Select(LooseOrNull).Where(d => d != null);
                 nearby = drops.Concat(loose).ToList();
                 afar = (result["far"] as JArray ?? new JArray()).Select(DropInfo.From).ToList();
@@ -1526,6 +1554,10 @@ namespace Hololoco
             foreach (var d in afar.Concat(aroundTown).Concat(scanned).Concat(upcoming))
                 if (ids.Add(d.Id)) all.Add(d);
             if (located != null && ids.Add(located.Id)) all.Add(located);
+            // Lyte: a new player's gift, at their feet, and the deals you've kept (shown under Mine).
+            if (giftPin != null) all.Add(giftPin);
+            foreach (var k in kept.Values)
+                if (ids.Add(k.pin.Id)) all.Add(k.pin);
             return all;
         }
 
@@ -1544,11 +1576,13 @@ namespace Hololoco
             : d.Upcoming ? pinFilter is "all" or "business"
             : pinFilter switch
         {
-            "business" => d.Found == null && !d.Loose && d.OwnerKind == "business",
+            // Lyte: deals only (no collectibles or quest objects).
+            // A deal you've saved or redeemed moves to Mine.
+            "business" => d.Found == null && !d.Loose && d.OwnerKind == "business" && (!Features.Lyte || (d.Type == "offer" && !Kept(d))),
             // Pins from your friends, and pins you left for them.
             "friends" => d.Friend || d.ForMyFriends,
             "collections" => d.Collectible != null,
-            "mine" => d.Mine,
+            "mine" => d.Mine || Kept(d),
             "events" => d.Found != null ? InReach(d) && (eventType == null || d.Found.Category == eventType) : d.EventStop && eventType == null,
             // Quest stops, community spots and hunt stops, or the one kind picked under Quests.
             "quests" => questKind switch
@@ -1905,6 +1939,12 @@ namespace Hololoco
             lastClose = close;
             var buttons = card.Q("buttons");
             buttons.Clear();
+            // Lyte: Save and Redeem from anywhere on the map, with no pick-up step (AppLyte.cs).
+            if (Features.Lyte && drop.Found == null && !drop.Loose)
+            {
+                LyteCardButtons(buttons, drop);
+                return;
+            }
             if (drop.Upcoming)
             {
                 // A deal that opens later (a Foresight scan found it): when, and the way there.
@@ -1976,9 +2016,9 @@ namespace Hololoco
                 if (!string.IsNullOrEmpty(d.Found.TimeNote)) when += $"\n{d.Found.TimeNote}";
                 return ("calendar", when);
             }
-            if (d.QuestName != null) return ("quests", $"Stop {d.QuestStage} of {d.QuestStages}\n{d.QuestName}");
-            if (d.Trail != null) return (d.Trail.Tour ? "community" : "hunt", Words.Trail(d.Trail));
-            if (d.Collectible != null) return ("star", Words.Collectible(d.Collectible).Replace(" · ", "\n"));
+            if (d.QuestName != null && Features.Quests) return ("quests", $"Stop {d.QuestStage} of {d.QuestStages}\n{d.QuestName}");
+            if (d.Trail != null && Features.Quests) return (d.Trail.Tour ? "community" : "hunt", Words.Trail(d.Trail));
+            if (d.Collectible != null && Features.Collections) return ("star", Words.Collectible(d.Collectible).Replace(" · ", "\n"));
             if (d.Loose) return ("bag", LooseWords(d));
             if (!string.IsNullOrEmpty(d.Savings)) return ("ticket", d.Savings);
             return d.Type switch
@@ -2706,6 +2746,7 @@ namespace Hololoco
                 case "trail": RenderTrailEditor(); break;
                 case "trailstop": RenderStopForm(); break;
                 case "bag": RenderBag(); break;
+                case "saved": RenderSaved(); break;
                 case "drop": RenderDrop(); break;
                 case "me": RenderMe(); break;
                 case "friends": RenderFriends(); break;
@@ -4082,12 +4123,21 @@ namespace Hololoco
             var who = Div("grow ml-12");
             var handle = (string)player?["handle"];
             who.Add(Text(!string.IsNullOrEmpty(handle) ? "@" + handle : Supabase.SignedIn ? "You" : "Not signed in", "display"));
-            if (player != null) who.Add(Text($"Level {(int?)player["level"] ?? 1} · {(int?)player["xp"] ?? 0} XP", "muted mt-2"));
+            if (player != null && Features.Levels) who.Add(Text($"Level {(int?)player["level"] ?? 1} · {(int?)player["xp"] ?? 0} XP", "muted mt-2"));
             profile.Add(who);
             P(profile);
 
-            if (!Supabase.SignedIn) SignInPrompt("Sign in to capture drops, keep them, and redeem offers.");
-            else if (player != null)
+            if (!Supabase.SignedIn && Features.Lyte)
+            {
+                var box = Div("card");
+                box.Add(Text("Sign in to save deals and redeem them at the counter.", "muted"));
+                var buttons = Div("stack");
+                buttons.Add(Action("Sign in", () => LyteSignIn(null), "primary"));
+                box.Add(buttons);
+                P(box);
+            }
+            else if (!Supabase.SignedIn) SignInPrompt("Sign in to capture drops, keep them, and redeem offers.");
+            else if (player != null && Features.Levels)
             {
                 var xp = (int?)player["xp"] ?? 0;
                 var to = (int?)player["nextLevelXp"] ?? 100;
@@ -4103,7 +4153,7 @@ namespace Hololoco
                 P(bar);
             }
 
-            if (Supabase.SignedIn)
+            if (Supabase.SignedIn && Features.Friends)
             {
                 var waiting = socialRequests + socialUnread;
                 var friendsRow = Div("list-row mt-16");
@@ -4120,6 +4170,25 @@ namespace Hololoco
             }
 
             // The look: one card per skin.
+            if (Features.Looks) RenderLooks();
+
+            P(Text("Settings", "strong section-title"));
+            P(Toggle(Features.Lyte ? "Tell me when I'm near a deal" : "Tell me when I'm near a drop", "hl.alerts", null));
+            if (Features.ClosedAlerts)
+            {
+                P(Toggle("Alerts when the app is closed", "hl.closedAlerts", on =>
+                {
+                    Alerts.Turn(on);
+                    RenderPanel();
+                }, false));
+                P(Text(ClosedAlertsNote(), "muted small mt-4"));
+            }
+            RenderMapSettings();
+            RenderMeRest();
+        }
+
+        void RenderLooks()
+        {
             P(Text("Look", "strong section-title"));
             var looks = Div("looks-row");
             foreach (var skin in Skin.All)
@@ -4141,15 +4210,10 @@ namespace Hololoco
             }
             P(looks);
             P(Text(Skin.Current.Blurb, "muted small mt-8"));
+        }
 
-            P(Text("Settings", "strong section-title"));
-            P(Toggle("Tell me when I'm near a drop", "hl.alerts", null));
-            P(Toggle("Alerts when the app is closed", "hl.closedAlerts", on =>
-            {
-                Alerts.Turn(on);
-                RenderPanel();
-            }, false));
-            P(Text(ClosedAlertsNote(), "muted small mt-4"));
+        void RenderMapSettings()
+        {
             P(Toggle("3D buildings on the map", "hl.buildings", on => Map.SetBuildings(on)));
             // Fewer words on the map, for less clutter: the names Mapbox prints on it.
             P(Toggle("Business names on the map", "hl.businessNames", on => Map.SetNames(on, Map.ShowStreetNames)));
@@ -4159,7 +4223,10 @@ namespace Hololoco
                 showStrip = on;
                 UpdateChrome();
             }));
+        }
 
+        void RenderMeRest()
+        {
             if (Supabase.SignedIn && tester)
             {
                 // Testers only (an account the database owner marks). Off, the account plays
@@ -4191,8 +4258,9 @@ namespace Hololoco
 
             if (Supabase.SignedIn && player != null)
             {
-                P(Text("Trading name", "strong section-title"));
-                var name = new TextField("People trade with you and add you as a friend by this name") { value = (string)player["handle"] ?? "" };
+                P(Text(Features.Lyte ? "Your name" : "Trading name", "strong section-title"));
+                var name = new TextField(Features.Lyte ? "Friends see it when you share a deal" : "People trade with you and add you as a friend by this name")
+                    { value = (string)player["handle"] ?? "" };
                 P(name);
                 var save = Div("stack");
                 save.Add(Action("Save name", async () =>
@@ -4213,6 +4281,9 @@ namespace Hololoco
                     player = null;
                     tester = testMode = false;
                     bag = new JArray();
+                    saved = new JArray();
+                    savedLoaded = false;
+                    kept.Clear();
                     myQuests = new JArray();
                     levelText.text = "Level 1";
                     levelFill.style.width = 0;
@@ -4223,6 +4294,8 @@ namespace Hololoco
                 P(signOut);
             }
             var legal = Div("stack");
+            // Lyte: the business side lives on the website.
+            if (Features.Lyte) legal.Add(Action("Own a business? Put your deals on Hololoco", () => Application.OpenURL(Config.SiteUrl + "/business"), "link"));
             legal.Add(Action("Privacy and terms", () => Application.OpenURL(Config.SiteUrl + "/legal"), "link"));
             P(legal);
         }
@@ -4310,6 +4383,9 @@ namespace Hololoco
                     player = null;
                     tester = testMode = false;
                     bag = new JArray();
+                    saved = new JArray();
+                    savedLoaded = false;
+                    kept.Clear();
                     myQuests = new JArray();
                     levelText.text = "Level 1";
                     levelFill.style.width = 0;
@@ -4454,11 +4530,15 @@ namespace Hololoco
             var referred = (string)r["referredBy"];
             box.Add(Text(visit == 1 ? referred != null ? $"Your first visit, brought by @{referred}." : "Your first visit."
                 : $"Visit {visit}.", "strong center mt-16"));
+            var keptIn = Features.Bag ? "your bag" : "your Saved list";
             if (r["next"] is JObject next)
-                box.Add(Text($"Next time: {(string)next["drop"].At("offer").At("savings") ?? (string)next["title"]}. It's in your bag.", "center mt-4"));
+                box.Add(Text($"Next time: {(string)next["drop"].At("offer").At("savings") ?? (string)next["title"]}. It's on {keptIn}.", "center mt-4"));
             if (r["renewed"] is JObject)
-                box.Add(Text("It comes back: use it again on your next visit, from tomorrow. It's in your bag.", "center mt-4"));
-            var passOns = r["passOns"] as JArray;
+                box.Add(Text($"It comes back: use it again on your next visit, from tomorrow. It's on {keptIn}.", "center mt-4"));
+            // Lyte: where you are on the business's ladder.
+            if (r["ladderNow"] is JObject ladder && LadderWords(ladder) is { } ladderLine) box.Add(Text(ladderLine, "small center mt-8"));
+            // Pass-ons go to friends, which Lyte leaves out.
+            var passOns = Features.Friends ? r["passOns"] as JArray : null;
             if (passOns?.Count > 0)
                 box.Add(Text("You got a pass-on coupon for a friend who's never been.", "center mt-4"));
             var buttons = Div("stack mt-16");
@@ -5885,7 +5965,10 @@ namespace Hololoco
             return box;
         }
 
-        void ShowSignIn()
+        void ShowSignIn() => ShowSignIn(null);
+
+        /// <summary>Sign in with a code by email; then, once signed in, does what was asked.</summary>
+        void ShowSignIn(Action then)
         {
             root.Query(className: "overlay").ForEach(o => o.RemoveFromHierarchy());
             var box = Overlay("at-top");
@@ -5924,7 +6007,9 @@ namespace Hololoco
                     overlay.RemoveFromHierarchy();
                     await RefreshPlayer();
                     lastFetch = -999f;
+                    await RefreshSaved();
                     if (panel != null) RenderPanel();
+                    then?.Invoke();
                 }
                 catch (Exception e) { error.text = Words.For(e); }
                 verify.SetEnabled(true);
@@ -6119,7 +6204,10 @@ namespace Hololoco
 
         static Label Chip(string type, string rarity)
         {
-            var words = type == "offer" || (type == "object" && rarity != null) ? Words.Rarity(rarity) : type == "message" ? "Message" : "3D object";
+            // Lyte shows no rarity: a deal is a deal.
+            if (Features.Lyte && type == "offer") rarity = null;
+            var words = type == "offer" && Features.Lyte ? "Deal"
+                : type == "offer" || (type == "object" && rarity != null) ? Words.Rarity(rarity) : type == "message" ? "Message" : "3D object";
             var chip = Text(words, "chip " + RarityClass("chip", type, rarity));
             return chip;
         }

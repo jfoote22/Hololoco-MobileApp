@@ -219,6 +219,20 @@ bool HololocoLocationMocked()
     return false;
 }
 
+/// The share sheet with a short message and its link.
+void HololocoShareText(const char *text)
+{
+    NSString *message = Str(text);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *top = UnityGetGLViewController();
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ message ]
+                                                                            applicationActivities:nil];
+        share.popoverPresentationController.sourceView = top.view;
+        share.popoverPresentationController.sourceRect = CGRectMake(top.view.bounds.size.width / 2, top.view.bounds.size.height, 1, 1);
+        [top presentViewController:share animated:YES completion:nil];
+    });
+}
+
 /// Saves the picture to Photos, then offers the share sheet.
 void HololocoSharePhoto(const char *path)
 {
