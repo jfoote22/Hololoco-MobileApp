@@ -79,6 +79,9 @@ namespace Hololoco
         public float Bearing;
         bool following = true;
         Vector3 focus;
+        // The spot the app last sent the map to, until the map goes back to the player or is panned.
+        // A share link can ask for one before the first fix, when there's no map to move yet.
+        (double lat, double lng)? lookingAt;
 
         // The world
         bool hasOrigin;
@@ -184,6 +187,7 @@ namespace Hololoco
                 (originX, originY) = Mercator(lat, lng);
                 scale = Math.Cos(lat * Math.PI / 180.0);
                 focus = Vector3.zero;
+                if (lookingAt is { } spot) LookAt(spot.lat, spot.lng);
             }
             playerTarget = World(lat, lng);
             // Ignore the compass's small wobbles; follow real turns.
@@ -251,6 +255,7 @@ namespace Hololoco
 
         public void Recenter()
         {
+            lookingAt = null;
             following = true;
             gliding = false;
         }
@@ -415,9 +420,11 @@ namespace Hololoco
         /// <summary>
         /// Glides the camera to a spot, keeping its zoom and angle, so the spot ends up at
         /// LookHeight up the middle of the screen. It stays there (Recenter goes back to the player).
+        /// Before the first fix it waits, and goes there once the map is up.
         /// </summary>
         public void LookAt(double lat, double lng)
         {
+            lookingAt = (lat, lng);
             if (!hasOrigin) return;
             following = false;
             gliding = true;
@@ -822,6 +829,7 @@ namespace Hololoco
         void Pan(Vector2 pixels)
         {
             following = false;
+            lookingAt = null;
             var metresPerPixel = 2f * Distance * Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
             var right = Camera.transform.right;
             var forward = Vector3.ProjectOnPlane(Camera.transform.forward, Vector3.up).normalized;

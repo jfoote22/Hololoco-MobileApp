@@ -489,11 +489,19 @@ namespace Hololoco
         {
             try
             {
-                if (await Supabase.Rpc("lyte_open_share", new JObject { ["code"] = code }) is not JObject link) return;
+                if (await Supabase.Rpc("lyte_open_share", new JObject { ["code"] = code }) is not JObject link)
+                {
+                    ShowToast("That share link doesn't work.");
+                    return;
+                }
                 var dropId = (string)link["dropId"];
                 PlayerPrefs.SetString("hl.lyte.share." + dropId, (string)link["code"]);
                 PlayerPrefs.Save();
-                if (link["drop"] is not JObject json) return;
+                if (link["drop"] is not JObject json)
+                {
+                    ShowToast("That deal isn't on the map anymore.");
+                    return;
+                }
                 var pin = Everything().FirstOrDefault(d => d.Id == dropId) ?? DropInfo.From(json);
                 located = pin;
                 if (exploring) ExitExplore();

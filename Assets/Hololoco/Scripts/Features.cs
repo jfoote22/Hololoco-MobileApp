@@ -22,8 +22,8 @@ namespace Hololoco
         public static readonly bool Friends = !Lyte;
         /// <summary>AR: Open in AR, View in AR, and the monkey companion (only ever in AR).</summary>
         public static readonly bool Ar = !Lyte;
-        /// <summary>Me > Look: the visual themes.</summary>
-        public static readonly bool Looks = !Lyte;
+        /// <summary>Me > Look: the visual themes (Daylight, Soft night, Holo HUD). On in Lyte too.</summary>
+        public static readonly bool Looks = true;
         /// <summary>Alerts while the app is closed.</summary>
         public static readonly bool ClosedAlerts = !Lyte;
         /// <summary>The Events list (first button) and the Events and All filters, and events around town.</summary>
