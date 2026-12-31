@@ -901,6 +901,8 @@ namespace Hololoco
             if (Location.HasFix) Map.SetPlayer(Location.Lat, Location.Lng, Location.Heading);
             status.text = Location.Denied ? "Hololoco needs your location to show what's around."
                 : !Location.HasFix ? "Finding your location…" : "";
+            // Only the long message wraps: a short one was measured on one line, then broken onto two.
+            status.style.whiteSpace = Location.Denied ? WhiteSpace.Normal : WhiteSpace.NoWrap;
             Show(status, status.text.Length > 0 && mode == Mode.Map && panel == null);
             if (toast.style.display == DisplayStyle.Flex && Time.time > toastUntil) toast.style.display = DisplayStyle.None;
             if (banner.style.display == DisplayStyle.Flex && Time.time > bannerUntil) banner.style.display = DisplayStyle.None;
