@@ -5,6 +5,8 @@
 //     Redeem on a coupon from that business redeems it without scanning again.
 //   * An install from a counter card's Google Play link: Play hands the app the link's
 //     referrer (counter=<code>) once, and the app counts the install for that business.
+//   * A friend's share link, before the app was installed: the web page's Download button copies
+//     the link, and the first time the app opens it looks for one on the clipboard, once.
 
 using System;
 using System.Collections;
@@ -74,6 +76,35 @@ namespace Hololoco
             Application.deepLinkActivated += Opened;
             if (!string.IsNullOrEmpty(Application.absoluteURL)) Opened(Application.absoluteURL);
             host.StartCoroutine(CountInstall());
+            host.StartCoroutine(FindCopiedShare(!string.IsNullOrEmpty(Application.absoluteURL)));
+        }
+
+        /// <summary>
+        /// The first time the app opens: the share link the download page copied, if there is one.
+        /// Anything else on the clipboard is ignored and not kept.
+        /// </summary>
+        static IEnumerator FindCopiedShare(bool openedByLink)
+        {
+            const string done = "hl.copiedShare";
+            if (PlayerPrefs.GetInt(done, 0) == 1) yield break;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android only shows the clipboard to the app in front, and on a first launch the
+            // location question is in front for as long as the person takes to answer it. So:
+            // a few tries, counting only the ones made while the app has the focus.
+            for (var tries = 0; !openedByLink && tries < 4;)
+            {
+                yield return new WaitForSecondsRealtime(0.5f);
+                if (!Application.isFocused) continue;
+                tries++;
+                var copied = GUIUtility.systemCopyBuffer;
+                if (string.IsNullOrEmpty(copied)) continue;
+                var share = ShareCode(copied);
+                if (share != null) ShareOpened?.Invoke(share);
+                break;
+            }
+#endif
+            PlayerPrefs.SetInt(done, 1);
+            PlayerPrefs.Save();
         }
 
         static void Opened(string url)
