@@ -1,18 +1,21 @@
 // Project setup and builds that run from the command line:
-//   Unity -batchmode -projectPath F:\Hololoco\HololocoApp -executeMethod HololocoSetup.<Method>
+//   Unity -batchmode -projectPath <this project's folder> -executeMethod HololocoSetup.<Method>
+//
+// Builds and secrets are folders next to the project folder, found from where the project is,
+// so it builds from any drive or folder.
 //
 //   AddPackages      adds the packages the app needs, at the versions this editor recommends
 //   Configure        Android settings, ARCore on, Geospatial, UI theme, glTF shaders,
 //                    missing pickup prefabs (PickupPrefabs.cs), the scene
-//   BuildAndroid     Configure, then builds F:\Hololoco\Builds\Hololoco.apk (debug-signed, to share)
-//   BuildAndroidRelease  Configure, then builds F:\Hololoco\Builds\Hololoco.aab for Google Play,
-//                    signed with the upload key in F:\Hololoco\secrets (hololoco-upload.txt
+//   BuildAndroid     Configure, then builds Builds\Hololoco.apk (debug-signed, to share)
+//   BuildAndroidRelease  Configure, then builds Builds\Hololoco.aab for Google Play,
+//                    signed with the upload key in secrets (hololoco-upload.txt
 //                    names the keystore, alias and password), with a version code that rises
 //                    every build (yyMMddHH)
 //   BuildIOS         (with -buildTarget iOS) iPhone settings and ARKit, then the Xcode project in
-//                    F:\Hololoco\Builds\iOS
+//                    Builds\iOS
 //
-// The ARCore API key is read from F:\Hololoco\secrets\arcore-api-key.txt at build time,
+// The ARCore API key is read from secrets\arcore-api-key.txt at build time,
 // so it never sits in the project's files. Without it, placement falls back to GPS and compass.
 
 using System.IO;
@@ -39,13 +42,15 @@ public static class HololocoSetup
 {
     const string ScenePath = "Assets/Scenes/Main.unity";
     const string UiFolder = "Assets/Hololoco/UI";
-    const string KeyFile = @"F:\Hololoco\secrets\arcore-api-key.txt";
-    const string ApkPath = @"F:\Hololoco\Builds\Hololoco.apk";
-    const string AabPath = @"F:\Hololoco\Builds\Hololoco.aab";
-    const string UploadKeyFile = @"F:\Hololoco\secrets\hololoco-upload.txt";
-    const string IosPath = @"F:\Hololoco\Builds\iOS";
+    /// <summary>The folder that holds the project folder, Builds and secrets.</summary>
+    static string Root => Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+    static string KeyFile => Path.Combine(Root, "secrets", "arcore-api-key.txt");
+    static string ApkPath => Path.Combine(Root, "Builds", "Hololoco.apk");
+    static string AabPath => Path.Combine(Root, "Builds", "Hololoco.aab");
+    static string UploadKeyFile => Path.Combine(Root, "secrets", "hololoco-upload.txt");
+    static string IosPath => Path.Combine(Root, "Builds", "iOS");
     // bundleId= and version= for the App Store record (kept out of the repo).
-    const string IosFile = @"F:\Hololoco\secrets\hololoco-ios.txt";
+    static string IosFile => Path.Combine(Root, "secrets", "hololoco-ios.txt");
     const string CompanionPath = "Assets/Hololoco/Companion/Monkey.prefab";
 
     static bool HasKey => File.Exists(KeyFile) && File.ReadAllText(KeyFile).Trim().Length > 0;
@@ -409,7 +414,9 @@ public static class HololocoSetup
             .Where(p => p.Length == 2)
             .ToDictionary(p => p[0].Trim(), p => p[1].Trim());
         PlayerSettings.Android.useCustomKeystore = true;
-        PlayerSettings.Android.keystoreName = key["keystore"];
+        // The keystore sits beside the file that names it, whatever drive that was written on.
+        PlayerSettings.Android.keystoreName =
+            Path.Combine(Path.GetDirectoryName(UploadKeyFile), Path.GetFileName(key["keystore"]));
         PlayerSettings.Android.keystorePass = key["password"];
         PlayerSettings.Android.keyaliasName = key["alias"];
         PlayerSettings.Android.keyaliasPass = key["password"];
@@ -437,14 +444,14 @@ public static class HololocoSetup
 
     /// <summary>
     /// The iPhone build: Configure (shared settings, the scene), then iPhone settings and ARKit,
-    /// then the Xcode project in F:\Hololoco\Builds\iOS. Open it on a Mac, choose the team
+    /// then the Xcode project in Builds\iOS. Open it on a Mac, choose the team
     /// under Signing, and Product > Archive to upload to App Store Connect.
     /// </summary>
     public static void BuildIOS()
     {
         // Run with -buildTarget iOS, so the iPhone-only editor code (HololocoIosBuild) is compiled in.
         Configure(BuildTarget.iOS);
-        // The App Store record's bundle ID and version come from F:\Hololoco\secrets (the existing
+        // The App Store record's bundle ID and version come from secrets\hololoco-ios.txt (the existing
         // app's ID isn't kept in this public repo). Without the file: com.hololoco.app.
         var ios = File.Exists(IosFile)
             ? File.ReadAllLines(IosFile).Select(l => l.Split(new[] { '=' }, 2)).Where(p => p.Length == 2)
