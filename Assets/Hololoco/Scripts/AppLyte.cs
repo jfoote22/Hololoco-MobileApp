@@ -42,6 +42,8 @@ namespace Hololoco
         DropInfo giftPin;
         string giftDropId;
         bool giftAsked;
+        /// <summary>A share link is on its way to its pin.</summary>
+        bool openingShare;
         const string TutorialKey = "hl.lyte.tutorial";
         const string SeenKey = "hl.lyte.seen";
 
@@ -492,6 +494,7 @@ namespace Hololoco
         /// <summary>A share link opened the app: show that pin, and remember who sent it.</summary>
         async Task OpenShared(string code)
         {
+            openingShare = true;
             try
             {
                 if (await Supabase.Rpc("lyte_open_share", new JObject { ["code"] = code }) is not JObject link)
@@ -520,6 +523,10 @@ namespace Hololoco
             catch (Exception e)
             {
                 ShowToast(Words.For(e));
+            }
+            finally
+            {
+                openingShare = false;
             }
         }
 
@@ -584,7 +591,19 @@ namespace Hololoco
                 Size = 3,
             };
             ApplyFilter();
-            ShowToast("There's a gift at your feet. Tap it.");
+            // Said once the map is at the player's feet: not over a friend's deal, or a place they're looking at.
+            var said = false;
+            root.schedule.Execute(() =>
+            {
+                if (giftPin == null || selectedDrop == giftPin)
+                {
+                    said = true;
+                    return;
+                }
+                if (openingShare || mode != Mode.Map || panel != null || card.resolvedStyle.display != DisplayStyle.None || !Map.Following) return;
+                said = true;
+                ShowToast("There's a gift at your feet. Tap it.");
+            }).Every(500).Until(() => said);
         }
 
         void GiftButtons(VisualElement buttons)
