@@ -165,7 +165,7 @@ namespace Hololoco
             Arrival.ShareOpened += code => _ = OpenShared(code);
             Arrival.Start(this);
             if (Features.ClosedAlerts) Alerts.Resume();
-            // Lyte: the map first. Privacy and an account come when something is kept (LyteSignIn).
+            // Lyte: the map first. Privacy and an account come with redeeming or sharing (LyteSignIn).
             if (Features.Lyte) _ = RefreshSaved();
             // Everyone sees what Hololoco keeps, and agrees, before anything else.
             else if (PlayerPrefs.GetInt("hl.privacy", 0) < PrivacyVersion)
@@ -1601,7 +1601,7 @@ namespace Hololoco
         void ApplyFilter()
         {
             var everything = Everything();
-            var shown = everything.Where(d => d == located || Passes(d)).ToList();
+            var shown = everything.Where(d => d.Id == located?.Id || Passes(d)).ToList();
             if (pinFilter == "events") RenderEventFilters(everything.Where(d => d.Found != null && InReach(d)).ToList());
             Map.ShowDrops(shown);
             SyncPins(shown);
@@ -4132,7 +4132,7 @@ namespace Hololoco
             if (!Supabase.SignedIn && Features.Lyte)
             {
                 var box = Div("card");
-                box.Add(Text("Sign in to save deals and redeem them at the counter.", "muted"));
+                box.Add(Text("Sign in to redeem your deals at the counter and share them with friends.", "muted"));
                 var buttons = Div("stack");
                 buttons.Add(Action("Sign in", () => LyteSignIn(null), "primary"));
                 box.Add(buttons);
@@ -4345,6 +4345,8 @@ namespace Hololoco
                 then?.Invoke();
             }, "primary"));
             buttons.Add(Action("Read the full privacy notice", () => Application.OpenURL(Config.SiteUrl + "/legal"), "link"));
+            // Lyte only asks on the way to signing in, and the map works without that.
+            if (Features.Lyte) buttons.Add(Action("Not now", () => overlay.RemoveFromHierarchy(), "link"));
             box.Add(buttons);
         }
 

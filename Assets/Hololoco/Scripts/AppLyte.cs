@@ -51,9 +51,15 @@ namespace Hololoco
 
         async Task RefreshSaved()
         {
-            if (!Features.Lyte || !Supabase.SignedIn) return;
+            if (!Features.Lyte) return;
+            if (!Supabase.SignedIn)
+            {
+                ShowPhoneSaves();
+                return;
+            }
             try
             {
+                await MovePhoneSaves();
                 saved = await Supabase.Rpc("lyte_saved") as JArray ?? new JArray();
                 savedLoaded = true;
                 kept.Clear();
@@ -72,6 +78,150 @@ namespace Hololoco
             {
                 if (panel == "saved") ShowToast(Words.For(e));
             }
+        }
+
+        // ---------------------------------------------------------------- saves without an account
+
+        /// <summary>
+        /// Deals saved before signing in: kept on this phone only, in lyte_saved's shape (the
+        /// list and cards show both), with onPhone set. Signing in moves them to the account.
+        /// </summary>
+        const string PhoneSavesKey = "hl.lyte.phoneSaves";
+        /// <summary>How many deals were on the phone when the sign-in reminder was put away. One more brings it back.</summary>
+        const string RemindedKey = "hl.lyte.reminded";
+        Task moving;
+
+        static JArray PhoneSaves()
+        {
+            try
+            {
+                using var reader = new Newtonsoft.Json.JsonTextReader(new System.IO.StringReader(PlayerPrefs.GetString(PhoneSavesKey, "[]")))
+                {
+                    DateParseHandling = Newtonsoft.Json.DateParseHandling.None,
+                };
+                var list = new JArray();
+                foreach (var item in JArray.Load(reader).OfType<JObject>()) list.Add(item);
+                return list;
+            }
+            catch (Exception)
+            {
+                return new JArray();
+            }
+        }
+
+        static void SetPhoneSaves(IEnumerable<JToken> items)
+        {
+            // One by one: new JArray(a JArray) would put the list inside another list.
+            var list = new JArray();
+            foreach (var item in items) list.Add(item);
+            PlayerPrefs.SetString(PhoneSavesKey, list.ToString(Newtonsoft.Json.Formatting.None));
+            PlayerPrefs.Save();
+        }
+
+        static bool OnPhone(JToken item) => (bool?)item?["onPhone"] ?? false;
+
+        void SaveOnPhone(DropInfo drop)
+        {
+            var items = PhoneSaves();
+            if (items.All(i => (string)i["dropId"] != drop.Id))
+            {
+                items.Insert(0, new JObject
+                {
+                    ["id"] = "phone:" + drop.Id, ["onPhone"] = true, ["dropId"] = drop.Id,
+                    ["title"] = drop.Title, ["source"] = "save", ["drop"] = drop.Json,
+                });
+                SetPhoneSaves(items);
+            }
+            Vibrate();
+            ShowToast($"Saved. Redeem it at {drop.OwnerName}'s counter.");
+            ShowPhoneSaves();
+        }
+
+        void ShowPhoneSaves()
+        {
+            saved = PhoneSaves();
+            savedLoaded = true;
+            kept.Clear();
+            foreach (var i in saved)
+            {
+                var pin = DropInfo.From(i["drop"]);
+                if (pin.Id != null) kept[pin.Id] = (pin, "saved");
+            }
+            ApplyFilter();
+            if (panel == "saved") RenderPanel();
+            if (card.style.display == DisplayStyle.Flex && selectedDrop != null) RenderCardDistance(true);
+        }
+
+        /// <summary>Signed in: what was saved on the phone goes to the account. One run at a time.</summary>
+        Task MovePhoneSaves()
+        {
+            if (moving == null || moving.IsCompleted) moving = MoveAll();
+            return moving;
+
+            async Task MoveAll()
+            {
+                string problem = null;
+                foreach (var item in PhoneSaves())
+                {
+                    var dropId = (string)item["dropId"];
+                    try
+                    {
+                        await Supabase.Rpc("lyte_save", new JObject { ["drop_id"] = dropId, ["share"] = ShareCodeFor(dropId) });
+                    }
+                    catch (HololocoError e) when (e.Code is "already_saved" or "own_drop" or "welcome_taken" or "sold_out" or "not_available")
+                    {
+                        // It can't be theirs, now or later: say why, and let it go.
+                        problem = $"{Savings(item)}: {Words.For(e)}";
+                        if (e.Code == "already_saved") problem = $"{Savings(item)}: you've saved or used this one before.";
+                    }
+                    catch (Exception)
+                    {
+                        // No connection, say: it stays on the phone for the next refresh.
+                        continue;
+                    }
+                    SetPhoneSaves(PhoneSaves().Where(i => (string)i["dropId"] != dropId));
+                }
+                if (problem != null) ShowToast(problem);
+            }
+        }
+
+        /// <summary>Redeeming a deal from the phone, once signed in: the account's copy of it.</summary>
+        void RedeemMoved(string dropId)
+        {
+            var item = saved.FirstOrDefault(i => (string)i["dropId"] == dropId);
+            if (item != null)
+            {
+                // Not usable yet, or not by this account: the list says why.
+                if (NotNowWords(item) != null) OpenPanel("saved");
+                else StartRedeem(item, null);
+                return;
+            }
+            // Still on the phone (the move didn't get through): redeeming saves it too.
+            var waiting = PhoneSaves().FirstOrDefault(i => (string)i["dropId"] == dropId);
+            if (waiting != null) StartRedeem(null, DropInfo.From(waiting["drop"]));
+        }
+
+        /// <summary>Above the list, before signing in: a nudge to do it now and not at the counter.</summary>
+        void SignInReminder(int count)
+        {
+            if (count <= PlayerPrefs.GetInt(RemindedKey, 0))
+            {
+                P(Action("Sign in", () => LyteSignIn(null), "link"));
+                return;
+            }
+            var box = Div("card mt-12");
+            box.Add(Text("Sign in now so you're ready at the counter", "title"));
+            box.Add(Text("You'll need it to redeem. It takes an email and a 6-digit code, no password. Until then, these are only on this phone.", "muted mt-4"));
+            var buttons = Div("buttons tight mt-12");
+            buttons.Add(Action("Sign in", () => LyteSignIn(null), "primary"));
+            buttons.Add(Action("Not now", () =>
+            {
+                PlayerPrefs.SetInt(RemindedKey, count);
+                PlayerPrefs.Save();
+                RenderPanel();
+            }, "secondary"));
+            box.Add(buttons);
+            P(box);
         }
 
         /// <summary>A blast you haven't seen yet: say so once.</summary>
@@ -124,9 +274,9 @@ namespace Hololoco
         void RenderSaved()
         {
             P(Text("Saved", "display"));
-            if (!Supabase.SignedIn)
+            if (!Supabase.SignedIn && saved.Count == 0)
             {
-                P(Text("Deals you save stay here until you use them at the counter.", "muted mt-8"));
+                P(Text("Nothing saved yet. Tap a deal on the map and Save it. If you have an account, sign in to see your deals.", "muted mt-8"));
                 var box = Div("stack mt-16");
                 box.Add(Action("Sign in", () => LyteSignIn(null), "primary"));
                 P(box);
@@ -145,6 +295,7 @@ namespace Hololoco
                 return;
             }
             P(Text("Redeem at the business: scan its Hololoco card at the counter, or type the 6 digits under it.", "muted small mt-4"));
+            if (!Supabase.SignedIn) SignInReminder(list.Count);
             // Grouped by where each came from, so it's clear why some have fewer buttons.
             var groups = new (string title, string note, Func<JToken, bool> has)[]
             {
@@ -243,6 +394,16 @@ namespace Hololoco
                     Map.LookAt((double)counter["lat"], (double)counter["lng"]);
                     ShowToast($"{Business(item)}: redeem at the {(string)counter["name"] ?? "counter"} here.");
                 }, "link"));
+            // On the phone only, there's no word of its counters: the deal's pin, then.
+            else if (OnPhone(item) && kept.TryGetValue(dropId, out var onMap))
+                more.Add(Action("Show business", () =>
+                {
+                    ClosePanel();
+                    located = onMap.pin;
+                    ApplyFilter();
+                    SelectDrop(onMap.pin);
+                    FocusOn(onMap.pin);
+                }, "link"));
             // Deals from the map can come off the list; rewards, blasts and thank-yous stay until used.
             if (dropId != null && source != "blast")
                 more.Add(Action("Remove", () => Confirm("Take this deal off your list?", () => _ = Unsave(item)), "link"));
@@ -281,6 +442,14 @@ namespace Hololoco
 
         async Task Unsave(JToken item)
         {
+            if (OnPhone(item))
+            {
+                SetPhoneSaves(PhoneSaves().Where(i => (string)i["dropId"] != (string)item["dropId"]));
+                PlayerPrefs.SetInt(RemindedKey, Mathf.Min(PlayerPrefs.GetInt(RemindedKey, 0), PhoneSaves().Count));
+                PlayerPrefs.Save();
+                await RefreshSaved();
+                return;
+            }
             try
             {
                 await Supabase.Rpc("lyte_unsave", new JObject { ["item_id"] = (string)item["id"] });
@@ -348,7 +517,7 @@ namespace Hololoco
         {
             if (!Supabase.SignedIn)
             {
-                LyteSignIn(() => _ = SaveDeal(drop));
+                SaveOnPhone(drop);
                 return;
             }
             try
@@ -374,7 +543,11 @@ namespace Hololoco
         {
             if (!Supabase.SignedIn)
             {
-                LyteSignIn(() => StartRedeem(item, drop));
+                LyteSignIn(() =>
+                {
+                    if (OnPhone(item)) RedeemMoved((string)item["dropId"]);
+                    else StartRedeem(item, drop);
+                });
                 return;
             }
             var business = item != null ? Business(item) : drop.OwnerName;
@@ -532,7 +705,7 @@ namespace Hololoco
 
         // ---------------------------------------------------------------- sign-in
 
-        /// <summary>Lyte asks for an account only when something is kept: privacy first, then the code by email.</summary>
+        /// <summary>Lyte asks for an account to redeem or share, not to save: privacy first, then the code by email.</summary>
         void LyteSignIn(Action then)
         {
             if (PlayerPrefs.GetInt("hl.privacy", 0) < PrivacyVersion) ShowPrivacy(() => ShowSignIn(then));
@@ -543,7 +716,7 @@ namespace Hololoco
 
         /// <summary>
         /// The first five minutes: a new player (not signed in, never done it) finds a deal
-        /// at their feet. Keeping it signs them in and saves it, and that's the end of it.
+        /// at their feet. Keeping it saves it, and that's the end of it.
         /// </summary>
         void UpdateGift()
         {
@@ -608,6 +781,17 @@ namespace Hololoco
 
         void GiftButtons(VisualElement buttons)
         {
+            var deal = giftDropId != null ? Everything().FirstOrDefault(d => d.Id == giftDropId) : null;
+            if (deal?.Json != null)
+            {
+                buttons.Add(Action("Keep it", () =>
+                {
+                    EndTutorial();
+                    _ = SaveDeal(deal);
+                    OpenPanel("saved");
+                }, "primary"));
+                return;
+            }
             buttons.Add(Action(giftDropId != null ? "Keep it" : "Get started", () => LyteSignIn(async () =>
             {
                 if (giftDropId != null)
