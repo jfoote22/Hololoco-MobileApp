@@ -12,6 +12,8 @@
 //                    signed with the upload key in secrets (hololoco-upload.txt
 //                    names the keystore, alias and password), with a version code that rises
 //                    every build (yyMMddHH)
+//   BuildAndroidDownload  The same signing as BuildAndroidRelease, as Builds\Hololoco-download.apk:
+//                    for people to install from the website until the app is on Google Play
 //   BuildIOS         (with -buildTarget iOS) iPhone settings and ARKit, then the Xcode project in
 //                    Builds\iOS
 //
@@ -47,6 +49,7 @@ public static class HololocoSetup
     static string KeyFile => Path.Combine(Root, "secrets", "arcore-api-key.txt");
     static string ApkPath => Path.Combine(Root, "Builds", "Hololoco.apk");
     static string AabPath => Path.Combine(Root, "Builds", "Hololoco.aab");
+    static string DownloadPath => Path.Combine(Root, "Builds", "Hololoco-download.apk");
     static string UploadKeyFile => Path.Combine(Root, "secrets", "hololoco-upload.txt");
     static string IosPath => Path.Combine(Root, "Builds", "iOS");
     // bundleId= and version= for the App Store record (kept out of the repo).
@@ -400,7 +403,12 @@ public static class HololocoSetup
     }
 
     /// <summary>The Google Play build: an app bundle signed with the upload key.</summary>
-    public static void BuildAndroidRelease()
+    public static void BuildAndroidRelease() => BuildSigned(AabPath, true);
+
+    /// <summary>The APK people install from the website: signed with the upload key, not a PC's debug key.</summary>
+    public static void BuildAndroidDownload() => BuildSigned(DownloadPath, false);
+
+    static void BuildSigned(string path, bool bundle)
     {
         Configure();
         if (!File.Exists(UploadKeyFile))
@@ -422,18 +430,20 @@ public static class HololocoSetup
         PlayerSettings.Android.keyaliasPass = key["password"];
         // Each upload needs a higher number than the last.
         PlayerSettings.Android.bundleVersionCode = int.Parse(System.DateTime.UtcNow.ToString("yyMMddHH"));
-        EditorUserBuildSettings.buildAppBundle = true;
-        Directory.CreateDirectory(Path.GetDirectoryName(AabPath));
+        EditorUserBuildSettings.buildAppBundle = bundle;
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = new[] { ScenePath },
-            locationPathName = AabPath,
+            locationPathName = path,
             target = BuildTarget.Android,
             options = BuildOptions.None,
         });
         // Back to the debug key for everyday builds, and the password out of the project's settings.
         PlayerSettings.Android.useCustomKeystore = false;
+        PlayerSettings.Android.keystoreName = "";
         PlayerSettings.Android.keystorePass = "";
+        PlayerSettings.Android.keyaliasName = "";
         PlayerSettings.Android.keyaliasPass = "";
         EditorUserBuildSettings.buildAppBundle = false;
         var summary = report.summary;
