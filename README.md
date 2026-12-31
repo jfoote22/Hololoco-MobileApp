@@ -25,19 +25,23 @@ Packages/com.google.ar.core.arfoundation.extensions/   ARCore Extensions 1.57.0,
 1. `Assets/Resources/hololoco-config.json` isn't in git. Create it with the website's Supabase address and
    publishable key: `{ "supabaseUrl": "https://<ref>.supabase.co", "publishableKey": "sb_publishable_…", "siteUrl": "https://www.hololoco.com" }`.
 2. For precise placement, put an ARCore API key (Google Cloud, ARCore API enabled) in
-   `F:\Hololoco\secrets\arcore-api-key.txt`. The build reads it from there, so it never sits in the project.
+   `secrets\arcore-api-key.txt`, in a folder next to this project's folder. The build reads it from there, so it never sits in the project.
    Without it, drops are placed from GPS and the compass.
 
 ## Building
 
+From the folder that holds this project's folder:
+
 ```
-"C:\Program Files\Unity\Hub\Editor\6000.3.28f1\Editor\Unity.exe" -batchmode -projectPath F:\Hololoco\HololocoApp ^
-  -executeMethod HololocoSetup.BuildAndroid -logFile F:\Hololoco\unity-build.log
+"C:\Program Files\Unity\Hub\Editor\6000.3.28f1\Editor\Unity.exe" -batchmode -projectPath "%CD%\Hololoco-MobileApp" ^
+  -executeMethod HololocoSetup.BuildAndroid -logFile "%CD%\Builds\unity-build.log"
 ```
 
 That configures everything (Android settings, ARCore, Geospatial, the scene) and writes
-`F:\Hololoco\Builds\Hololoco.apk`. Install it on a phone with USB debugging on:
-`adb install -r F:\Hololoco\Builds\Hololoco.apk`.
+`Builds\Hololoco.apk`. Install it on a phone with USB debugging on:
+`adb install -r Builds\Hololoco.apk`.
+
+The build finds `Builds` and `secrets` next to the project folder, so it works from any drive or folder.
 
 ## The ARCore Extensions fix
 

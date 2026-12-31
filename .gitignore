@@ -24,7 +24,7 @@
 /Assets/Resources/hololoco-config.json
 /Assets/Resources/hololoco-config.json.meta
 
-# Written by every build, with the ARCore API key when there is one (from F:\Hololoco\secrets).
+# Written by every build, with the ARCore API key when there is one (from the secrets folder next to the project).
 /ProjectSettings/ARCoreExtensionsProjectSettings.json
 
 # Unity's scratch folder
