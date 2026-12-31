@@ -162,16 +162,21 @@ namespace Hololoco
                 // Tap a section's title to fold it away (remembered on this phone).
                 var key = "hl.lyte.fold." + title;
                 var folded = PlayerPrefs.GetInt(key, 0) == 1;
-                var head = new Tap($"{(folded ? "▸" : "▾")}  {title} · {items.Count}", () =>
+                var head = Div("row section-title");
+                head.Add(Text($"{title} · {items.Count}", "strong muted grow"));
+                // Drawn, not typed: the fonts have no triangle characters.
+                var chevron = new Icon("chevron", 18);
+                chevron.AddToClassList("fold-chevron");
+                chevron.style.rotate = new Rotate(new Angle(folded ? 0f : 90f, AngleUnit.Degree));
+                head.Add(chevron);
+                head.AddManipulator(new Clickable(() =>
                 {
                     PlayerPrefs.SetInt(key, folded ? 0 : 1);
                     PlayerPrefs.Save();
                     var at = pageScroll.scrollOffset;
                     RenderPanel();
                     pageScroll.schedule.Execute(() => pageScroll.scrollOffset = at);
-                });
-                head.AddToClassList("strong");
-                head.AddToClassList("section-title");
+                }));
                 P(head);
                 if (folded) continue;
                 P(Text(note, "muted small"));
@@ -316,7 +321,7 @@ namespace Hololoco
                 return;
             }
             var row = Div("buttons tight");
-            if (held != null) row.Add(Action("Saved ✓", () => OpenPanel("saved"), "secondary"));
+            if (held != null) row.Add(Action("Saved", () => OpenPanel("saved"), "secondary"));
             else row.Add(Action("Save", () => _ = SaveDeal(drop), "primary"));
             // Near the business, redeeming is the thing to do.
             var near = Location.HasFix && DistanceTo(drop) <= 300f;
